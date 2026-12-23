@@ -165,6 +165,68 @@ public class Poe2EndgameDataTests
         Assert.All(layout.Nodes.Where(n => n.Area == "MapSavanna"), n => Assert.Equal("Grass", n.Biome));
     }
 
+    static Poe2EndgameData.Endgame Sparse(int[] weights, byte[]? tiers = null)
+    {
+        var locations = new Dat(0x48);
+        void Add(int map, int[] biomes, int[] values)
+        {
+            var row = locations.Row();
+            Dat.Ref(row, 0, map);
+            locations.Refs(row, 0x14, biomes);
+            locations.I32s(row, 0x38, values);
+        }
+        Add(2, [1, 2], weights);
+        Add(1, [99], [50]);  // bad biome
+        Add(99, [1], [90]);  // bad map
+        return Poe2EndgameData.Build(WorldAreas(), EndgameMaps(), locations.ToArray(), Biomes(), tiers, null)!;
+    }
+
+    [Fact]
+    public void Missing_weights_default_to_one_hundred_but_a_short_list_leaves_the_remaining_weights_zero()
+    {
+        var absent = Sparse([]);
+        var partial = Sparse([17]);
+        var full = absent.Rules.Maps.Single(m => m.Area == "MapSavanna").Weights;
+        var shortList = partial.Rules.Maps.Single(m => m.Area == "MapSavanna").Weights;
+        Assert.Equal((100, 100), (full["Grass"], full["Forest"]));
+        Assert.Equal((17, 0), (shortList["Grass"], shortList["Forest"]));
+        // Forest has no positive candidate. Fallback still uses a served map with a positive weight elsewhere.
+        var forestOnly = partial.Rules with { Biomes = ["Forest"] };
+        var state = new Poe2Atlas.State(Poe2Atlas.Generate(forestOnly, 7, rings: 1));
+        Assert.Equal(6, state.Runnable.Count);
+        Assert.All(state.Runnable, n => Assert.Equal(("Forest", "MapSavanna"), (n.Biome, n.Area)));
+        Assert.Equal(67, Poe2Waystones.Run(3, [], partial.Tiers).AreaLevel);
+    }
+
+    [Fact]
+    public void No_positive_candidate_leaves_only_the_hub_with_no_runnable_nodes()
+    {
+        var state = new Poe2Atlas.State(Poe2Atlas.Generate(Sparse([0, -10]).Rules, 3));
+        Assert.Equal("G_Endgame_Town", Assert.Single(state.Layout.Nodes).Area);
+        Assert.Empty(state.Runnable);
+        Assert.False(state.CanRun(1));
+    }
+
+    [Fact]
+    public void Invalid_tier_rows_do_not_replace_good_levels_or_prevent_the_default()
+    {
+        var tiers = new Dat(0x10);
+        foreach (var (tier, level) in new[] { (1, 71), (1, -1), (2, 0), (3, int.MaxValue), (19, 24) })
+        {
+            var row = tiers.Row();
+            BinaryPrimitives.WriteInt32LittleEndian(row, tier);
+            BinaryPrimitives.WriteInt32LittleEndian(row.AsSpan(4), level);
+        }
+        var table = Sparse([], tiers.ToArray()).Tiers;
+        Assert.Equal(71, table.LevelOf(1));
+        Assert.Equal(66, table.LevelOf(2));
+        Assert.Equal(67, table.LevelOf(3));
+        Assert.Equal(80, table.LevelOf(19));
+        var shortRow = new Dat(4);
+        shortRow.Row();
+        Assert.Equal(66, Sparse([], shortRow.ToArray()).Tiers.LevelOf(2));
+    }
+
     [Fact]
     public void Without_the_maps_table_there_is_no_endgame()
     {
