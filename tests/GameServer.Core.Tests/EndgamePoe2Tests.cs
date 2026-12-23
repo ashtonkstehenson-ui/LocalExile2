@@ -2,6 +2,7 @@ using GameServer.Core.Accounts;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.Protocol.Login;
 using GameServer.Core.World;
+using GameServer.Storage;
 
 namespace GameServer.Core.Tests;
 
@@ -129,6 +130,72 @@ public class EndgamePoe2Tests : IDisposable
         }
         Assert.True(session.QuestFlags.SetEquals(flags));
         Assert.True(session.Waypoints.SetEquals([Hub.Id, town.Id]));
+    }
+
+    // A synthetic dialogue exercises the quest-save callback without assuming how the campaign reaches the NPC.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_saved_hub_waypoint_still_requires_progress_after_reopening_sqlite(bool finish)
+    {
+        const string name = "HubProbe", flag = "DoryaniGoToZigguratEndgameSeen";
+        var quests = new Poe2Quests([flag], [new(Hub.Id, Hub.Hash, Hub.Act, true)]);
+        var npc = new ServerObjectPoe2("Test/Guide", 210, 200, ["Positioned", "NPC"])
+        {
+            Talks = new Dictionary<int, NpcTalk> { [0] = new(0, "Quests", Sets: [flag]) }
+        };
+        InstanceSessionPoe2 Connect(AccountService accounts)
+        {
+            var saved = accounts.FindCharacter(name);
+            Assert.NotNull(saved);
+            Assert.Equal([Hub.Id], saved.Waypoints);
+            var session = new InstanceSessionPoe2(new PlayerObjectPoe2(GridX: 200, GridY: 200, Life: 100, Mana: 30),
+                walkSpeed: 10, serverObjects: [npc], exits: [new(220, 200, Hub.Hash)], quests: quests,
+                area: Poe2Areas.ById("G1_2"), questFlags: saved.QuestFlags, waypoints: saved.Waypoints,
+                onQuestFlags: flags => Assert.True(accounts.SetQuestFlags(name, [.. flags]).Ok)) { EndgameOn = true };
+            session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
+            return session;
+        }
+
+        var hubPin = Convert.FromHexString($"005B00{Hub.Hash:X4}0000100200");
+        var folder = Directory.CreateTempSubdirectory("hub-access-");
+        string path = Path.Combine(folder.FullName, "saves.db");
+        try
+        {
+            using (var db = new SaveDatabase(path))
+            {
+                var store = new SqliteAccountStore(db);
+                var account = new Account(Guid.NewGuid(), "Probe", "hash", "salt", DateTimeOffset.UtcNow);
+                store.AddAccount(account);
+                var accounts = new AccountService(store);
+                Assert.True(accounts.CreateCharacter(account.Id, name, CharacterClass.Warrior).Ok);
+                Assert.True(accounts.SetWaypoints(name, [Hub.Id]).Ok);
+                var session = Connect(accounts);
+                Assert.Empty(session.Handle(hubPin, 0));
+                uint guide = session.ServerObjectId(0);
+                session.Handle(Convert.FromHexString($"01A5002000C2660400FF08{guide:X8}000000D2000000C8"), 0);
+                session.Handle(InstanceCombatPoe2Tests.Release, 0);
+                session.Tick(1);
+                Assert.Contains(InstanceNpcsPoe2.Talk(guide, 0), session.Handle(Convert.FromHexString("00A10000"), 1));
+                Assert.False(Poe2Endgame.Unlocked(session.QuestFlags));
+                if (finish) session.Handle(Convert.FromHexString("00A400"), 2);
+                Assert.Equal(finish, Poe2Endgame.Unlocked(session.QuestFlags));
+            }
+
+            using var reopened = new SaveDatabase(path);
+            var reloaded = new AccountService(new SqliteAccountStore(reopened));
+            var pin = Connect(reloaded);
+            var walk = Connect(reloaded);
+            Assert.True(pin.QuestFlags.SetEquals(finish ? [flag] : []));
+            Assert.Empty(walk.Tick(0));
+            walk.Handle(Convert.FromHexString("00630080B400000000"), 0);
+            byte[][] expected = finish ? [InstanceProtocolPoe2.ChangeArea(Hub.Hash)] : [];
+            Assert.Equal(expected, walk.Tick(1.5));
+            Assert.Equal(expected, pin.Handle(hubPin, 1));
+            Assert.Equal(finish ? Hub.Hash : (ushort?)null, walk.LeavingTo);
+            Assert.Equal(walk.LeavingTo, pin.LeavingTo);
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
     [Fact]
