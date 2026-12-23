@@ -37,3 +37,18 @@ try {
 Each `NODE` line reports a preparation result. The `FIRST` count covers the initial requests. The tool retries refused nodes at most three times and exits with code 2 if any still fail. Fresh monster rolls can change the results. After each success it requests all six entries, checks that the instance and encounter stay fixed, then checks that an extra entry fails and the node remains incomplete.
 
 The tool starts with synthetic Atlas state. It cannot establish that a campaign unlock, waystone debit, transfer, combat, persistent completion or live client works. Use the separate Core, Data and Gateway tests for the server-side parts of those checks.
+
+## Combined verification on Steam build 27491293
+
+Release build with .NET SDK 10.0.405 on Windows, based on upstream `d48fa20`. The [offline suites](../../../Agents/GettingStarted.md#offline-checks) passed with the private stage, `LE2_LATER_SEEDS=1,2` and no area filter. Core passed 2,322 tests, Data 141 and Gateway 112 with no skips. The three Python suites passed 81 tests. The later-area audit measures arrivals and exits. It can pass while reporting unreachable areas.
+
+Run each row in a fresh process from the scratch directory. The run counter affects generated seeds. These results are individual observations with fresh monster rolls.
+
+| Probe arguments | First attempt | After up to three retries | Simulated portal entries | Seventh attempts refused |
+| --- | ---: | ---: | ---: | ---: |
+| `1 2 1234567890` | 17/18 | 18/18 | 108 | 18 |
+| `3 4 5 6 7 8` | 26/36 | 30/36 | 180 | 30 |
+
+The second process correctly exited with code 2. Two Domicile nodes, one Sun Temple and one Pit had an objective on a separate walkable component. The generated exits provided no verified path between them. One Snowfall layout repeatedly failed generation. One Water Temple node had no indexed packs or eligible target. The server refused all six before charging a waystone.
+
+The combined branch also checks that failed inventory acknowledgements preserve the previous run, and that overlapping visits can defeat different targets without losing progress. See `Only_an_acknowledged_waystone_debit_can_publish_a_replacement`, `Overlapping_visits_share_their_kills_by_original_monster_index` and `Concurrent_kills_of_the_same_final_target_save_the_atlas_once` in [EndgamePoe2Tests](../../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs).
