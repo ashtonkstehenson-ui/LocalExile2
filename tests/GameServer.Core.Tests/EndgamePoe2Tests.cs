@@ -27,6 +27,7 @@ public class EndgamePoe2Tests : IDisposable
 
     public EndgamePoe2Tests()
     {
+        Poe2TownPortals.Close("Exile");
         Poe2Endgame.Reset();
         Poe2Areas.ServeEndgame([Hub, Blooming, Savanna]);
         (Poe2Endgame.Rules, Poe2Endgame.Enabled, Poe2Endgame.OpenToAll) = (Rules, true, false);
@@ -301,6 +302,84 @@ public class EndgamePoe2Tests : IDisposable
     }
 
     [Fact]
+    public void A_cast_portal_returns_to_the_prepared_instance_across_overlapping_visits()
+    {
+        static Poe2Monster Target(string name, MonsterRarity rarity) => new(name, 1, 65,
+            new MonsterObjectPoe2(201, 200, 1, MonsterObjectPoe2.BaseComponents) { Rarity = rarity });
+        static void Defeat(InstanceSessionPoe2 session, int index, double at)
+        {
+            var punch = Convert.FromHexString($"01A500{Poe2StartingSkills.PunchId:X8}0400FF08{session.MonsterId(index):X8}000000C9000000C8");
+            session.Handle(punch, at);
+            session.Handle(Convert.FromHexString("01AC00"), at + 0.1);  // release before a held punch can retarget
+            session.Tick(at + 0.4);
+            Assert.Equal(0, session.MonsterLife(index));
+        }
+
+        var state = Poe2Endgame.StateOf("Exile")!;
+        var node = state.Runnable.First(n => n.Area == Blooming.Id);
+        var encounter = new Poe2MapEncounter(Enumerable.Repeat((byte)1, 202 * 201).ToArray(), 202, 201, (200, 200),
+            [Target("Normal1", MonsterRarity.Normal), Target("Normal2", MonsterRarity.Normal),
+             Target("Rare", MonsterRarity.Rare), Target("Unique", MonsterRarity.Unique)]);
+        var hub = Session(Hub, flags: ["EndGameAvailable"], items: [new SavedItem(1, 0, 0, Waystone.Hash, 1)], prepare: _ => encounter);
+        hub.Handle(Chat($"/atlas run {node.Id}"), 0);
+        var map = hub.EnteringMap!;
+        var instances = new InstanceRegistry();
+        var instance = instances.EnterNew(map.Hash, "Exile", seed: map.Seed);
+        Assert.NotNull(Poe2Endgame.Entered("Exile", map.Hash, map.Seed, instance.Id));
+        string key = $"{instance.AreaHash:x4}|{instance.Id}";
+        var saved = new List<SavedAtlasPoe2>();
+        var memory = new Poe2InstanceMonsters();
+        var visit = memory.Enter(key, () => map.Encounter!.Monsters);
+        var first = Session(Blooming, flags: ["EndGameAvailable"], monsters: visit.Monsters, run: map.Run, onAtlas: saved.Add,
+            portalInstance: instance.Id);
+        Assert.Equal(InstanceSessionPoe2.MapObjective.RareMonsters, first.Objective);
+        Defeat(first, 0, 0);
+        Defeat(first, 1, 1);
+        Assert.False(state.IsCompleted(node.Id));
+        Defeat(first, 2, 2);
+        Assert.False(state.IsCompleted(node.Id));
+        Assert.Empty(saved);
+        // Cast and click the field portal. The Atlas device spends another portal on the way back in.
+        first.Handle(Convert.FromHexString("00D000"), 3);
+        first.Tick(5);
+        var portal = first.TownPortal!.Value;
+        Assert.Equal(Hub.Hash, portal.LeadsTo);
+        first.Handle(Convert.FromHexString($"01A5002000C2660400FF08{portal.Id:X8}{portal.X:X8}{portal.Y:X8}"), 6);
+        first.Tick(7);
+        Assert.NotNull(first.LeavingByPortal);
+        Assert.Equal(Hub.Hash, first.LeavingTo);
+        Assert.Equal(instance.Id, Poe2TownPortals.Of("Exile")!.Instance);
+        Assert.Equal(1, first.MonsterLife(3));
+        Assert.Empty(saved);
+        memory.Leave(visit, i => first.MonsterLife(i) <= 0);
+        instances.Leave(instance.Id, "Exile");
+
+        var back = Session(Hub, flags: ["EndGameAvailable"]);
+        back.Handle(Chat("/atlas enter"), 0);
+        Assert.Same(instance, instances.EnterExisting(back.EnteringMap!.Instance, "Exile", expectedArea: back.LeavingTo));
+        Assert.Same(map.Run, back.EnteringMap.Run);
+        Assert.Equal(Poe2Endgame.Portals - 2, Poe2Endgame.OpenOf("Exile")!.PortalsLeft);
+        Poe2InstanceMonsters.Visit Rejoin() => memory.Enter($"{back.EnteringMap.Hash:x4}|{back.EnteringMap.Instance}",
+            () => throw new InvalidOperationException("Rerolled the map"));
+        var returned = Rejoin();
+        Assert.Equal("Unique", Assert.Single(returned.Monsters).VarietyId);
+        var second = Session(Blooming, monsters: returned.Monsters, run: back.EnteringMap.Run, onAtlas: saved.Add);
+        var overlapping = Rejoin();
+        var duplicate = Session(Blooming, monsters: overlapping.Monsters, run: back.EnteringMap.Run, onAtlas: saved.Add);
+        Assert.Equal(InstanceSessionPoe2.MapObjective.RareMonsters, second.Objective);
+        Defeat(second, 0, 0);
+        Assert.True(state.IsCompleted(node.Id));
+        Assert.Contains(node.Id, Assert.Single(saved).Completed);
+        // Deliver the same kill from an overlapping visit whose own copy of the last target was still alive.
+        Defeat(duplicate, 0, 0);
+        Assert.Single(saved);
+        Assert.Equal([0, node.Id], state.Completed);
+        memory.Leave(returned, i => second.MonsterLife(i) <= 0);
+        memory.Leave(overlapping, i => duplicate.MonsterLife(i) <= 0);
+        Assert.Equal(4, memory.Killed(key));
+    }
+
+    [Fact]
     public void A_rare_and_unique_objective_survives_portal_travel_and_completes_only_once()
     {
         static Poe2Monster Target(string name, MonsterRarity rarity) => new(name, 1, 65,
@@ -411,13 +490,16 @@ public class EndgamePoe2Tests : IDisposable
     static InstanceSessionPoe2 Session(Poe2Areas.Area area, IEnumerable<string>? flags = null, bool on = true,
         IEnumerable<SavedItem>? items = null, IReadOnlyList<Poe2Monster>? monsters = null, Poe2Waystones.MapRun? run = null,
         Action<SavedAtlasPoe2>? onAtlas = null, Func<Poe2Endgame.OpenMap, Poe2MapEncounter?>? prepare = null,
-        Action<IReadOnlyList<SavedItem>>? onItems = null)
+        Action<IReadOnlyList<SavedItem>>? onItems = null, ulong portalInstance = 0)
     {
         var player = new PlayerObjectPoe2(GridX: 200, GridY: 200, Life: 58, Mana: 48, ClassRow: 6, Skills: [.. WarriorSkills]);
         var session = new InstanceSessionPoe2(player, walkSpeed: 10, questFlags: flags, quests: Poe2Quests.Empty, area: area,
             itemTypes: new Dictionary<string, Poe2Items.ItemType> { [Waystone.Id] = Waystone }, items: items, monsters: monsters,
             random: new Random(1), onItems: onItems)
-        { EndgameOn = on, EndgameCharacter = "Exile", MapRun = run, OnAtlas = onAtlas, PrepareMap = prepare };
+        {
+            EndgameOn = on, EndgameCharacter = "Exile", MapRun = run, OnAtlas = onAtlas, PrepareMap = prepare,
+            TownPortalOn = portalInstance != 0, PortalCharacter = "Exile", PortalInstance = portalInstance,
+        };
         session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
         return session;
     }
