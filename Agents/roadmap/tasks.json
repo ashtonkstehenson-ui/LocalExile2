@@ -551,8 +551,8 @@
     "test": "EndgamePoe2Tests",
     "suite": "Core",
     "needs": [],
-    "done": false,
-    "proof": ""
+    "done": true,
+    "proof": "PoE2 1.0 · EndgamePoe2Tests.A_failed_map_keeps_the_waystone_and_a_retry_spends_it_once passed all five synthetic failures. A_refused_replacement_keeps_the_previous_portals and The_checked_layout_and_monsters_are_reused_only_for_the_accepted_run also passed."
   },
   {
     "id": "WORLD-10",
@@ -1542,8 +1542,8 @@
     "test": "EndgamePoe2Tests",
     "suite": "Core",
     "needs": [],
-    "done": false,
-    "proof": ""
+    "done": true,
+    "proof": "PoE2 1.0 · EndgamePoe2Tests.A_rare_and_unique_objective_survives_portal_travel_and_completes_only_once passed with one survivor after re-entry and one save across duplicate kills. Killing_the_map_boss_completes_the_node_and_saves_the_atlas passed with another rare still alive."
   },
   {
     "id": "BOSS-10",
@@ -1782,8 +1782,8 @@
     "test": "EndgamePoe2Tests",
     "suite": "Core",
     "needs": [],
-    "done": false,
-    "proof": ""
+    "done": true,
+    "proof": "PoE2 1.0 · Core EndgamePoe2Tests.Portal_reservations_overlapping_first_entry_and_completion_keep_one_instance_and_six_uses and A_late_boss_kill_cannot_complete_a_replacement_run_in_the_same_area passed. Gateway An_old_assignment_cannot_bind_a_new_run_or_grant_its_rewards passed."
   },
   {
     "id": "ATLAS-04",
@@ -1802,8 +1802,8 @@
     "test": "EndgamePoe2Tests",
     "suite": "Gateway",
     "needs": [],
-    "done": false,
-    "proof": ""
+    "done": true,
+    "proof": "PoE2 1.0 · Gateway EndgamePoe2Tests.A_lost_reply_retries_once_and_reloads_the_same_Atlas passed for failures before and after commit. A_persistent_failure_is_reported_and_only_the_same_character_retries_on_reconnect verified character isolation and recovery on a disposable save."
   },
   {
     "id": "ATLAS-05",
@@ -1822,8 +1822,8 @@
     "test": "Poe2EndgameDataTests",
     "suite": "Data",
     "needs": [],
-    "done": false,
-    "proof": ""
+    "done": true,
+    "proof": "PoE2 1.0 · All five Poe2EndgameDataTests passed, including No_positive_candidate_leaves_only_the_hub_with_no_runnable_nodes and Invalid_tier_rows_do_not_replace_good_levels_or_prevent_the_default. Synthetic tables covered absent and short weights, empty biomes and missing tiers."
   },
   {
     "id": "ATLAS-06",

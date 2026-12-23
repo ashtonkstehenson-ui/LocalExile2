@@ -279,6 +279,33 @@ These are server checks. Separate live checks on Steam build 27491293 covered lo
 Clearfell Encampment, movement and sword combat.
 The full route and quest progression still need live verification.
 
+## Waystone recovery
+
+With the optional endgame enabled, `/atlas run <node>` prepares the layout and monsters before spending the waystone.
+If generation fails or the entrance cannot reach every required target, the player stays in the hub with the waystone
+and any earlier portals intact. Retry the command for a fresh seed. A successful run reuses the checked layout and
+monsters on re-entry. The [server tests](../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs) use synthetic encounters
+and check four-direction walk-grid connectivity. Live map traversal still needs verification.
+
+If a map boss marker is blocked, preparation can place that boss one cell north, south, east or west on open
+ground. The entrance must still reach the resulting position. A valid marker stays in place. This adjustment
+leaves campaign placements and the underlying terrain unchanged.
+
+The [Core portal tests](../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs) cover six entries per waystone
+and reject late completion after the same map opens again. The [Gateway tests](../../tests/GameServer.Gateway.Tests/EndgamePoe2Tests.cs)
+hold the first assignment open to check that a second portal waits for the same instance. These checks use
+simulated sessions. Live portal travel still needs verification.
+
+[Poe2EndgameDataTests](../../tests/GameServer.Data.Tests/Poe2EndgameDataTests.cs) checks sparse Atlas tables in memory.
+An empty weight list gives each biome weight 100. A short list gives omitted entries weight zero.
+If a biome has no candidates, the Atlas draws from maps with a positive weight elsewhere. If none qualify, only
+the hub remains. Missing or invalid tier levels fall back to 64 plus the tier unless a valid row exists.
+
+[EndgamePoe2Tests](../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs) uses synthetic monsters and instance memory
+to check a town portal out of a map and an Atlas portal back into it. The last target grants completion once across
+overlapping visits. A named boss takes priority over other rare targets. The Gateway uses this instance memory
+when `Game_POE2_PROGRESSION_RULES=1`.
+
 Generated hub exits and the World panel pin require endgame travel to be enabled for the session
 and use the same access check as `/atlas hub`. A saved waypoint alone cannot unlock the hub.
 `EndgamePoe2Tests` covers loaded quest flags, stale waypoints and the development override.
