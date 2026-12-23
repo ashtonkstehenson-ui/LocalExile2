@@ -1,5 +1,6 @@
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
+using GameServer.Data.Terrain.Generation;
 
 // The PoE2 boss framework's placement (PORTING-POE2.md, wave 75), only with Game_POE2_BOSSES=1: each boss WorldAreas names
 // for the area (data/poe2/bosses.json) stands at its boss room's "mapboss" point (the generated level's room points; a
@@ -28,13 +29,27 @@ partial class Program
         Console.WriteLine($"[gateway] {remote} boss {boss.Split('/')[^1]} killed ({key})");
     }
 
+    // A waystone map's boss anchor may sit on a blocked edge. Place the boss on a directly adjacent open cell
+    // only in that case. Never move an already walkable target or change the grid. Activation checks the final
+    // positions against the entrance, so an isolated boss or a fully blocked marker still refuses the run.
+    internal static (int X, int Y, float Angle) Poe2BossSpot(Poe2RoomPoint point, ServerLevelsPoe2.AreaData? map)
+    {
+        var (x, y) = (point.X, point.Y);
+        if (map?.Walkable is { } walk && x >= 0 && y >= 0 && x < map.Width && y < map.Height && !walk(x, y))
+        {
+            foreach (var (nx, ny) in new[] { (x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1) })
+                if (walk(nx, ny)) return (nx, ny, point.Angle);
+        }
+        return (x, y, point.Angle);
+    }
+
     /// <summary>The area's objects with its bosses added where none of them is placed yet (at the "mapboss" points in
     /// order, else at a BossRoomMinimapIcon object), without the ones killed in this instance.</summary>
     static IReadOnlyList<Poe2Areas.PlacedObject> Poe2BossObjects(string remote, string area, string key,
-        IReadOnlyList<Poe2Areas.PlacedObject> objects, IReadOnlyList<GameServer.Data.Terrain.Generation.Poe2RoomPoint> points)
+        IReadOnlyList<Poe2Areas.PlacedObject> objects, IReadOnlyList<Poe2RoomPoint> points, ServerLevelsPoe2.AreaData? map)
     {
         if (!Poe2Bosses.Enabled) return objects;
-        var spots = points.Where(p => p.Name == MapBossPoint).Select(p => (p.X, p.Y, p.Angle))
+        var spots = points.Where(p => p.Name == MapBossPoint).Select(p => Poe2BossSpot(p, map))
             .Concat(objects.Where(o => o.Type.EndsWith("BossRoomMinimapIcon", StringComparison.Ordinal)).Select(o => (o.X, o.Y, o.Rotation)));
         return Poe2BossTable.Value.Place(area, objects, spots, Poe2KilledBosses.In(key),
             line => Console.WriteLine($"[gateway] {remote} {area}: {line}"));

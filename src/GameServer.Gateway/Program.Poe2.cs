@@ -980,7 +980,7 @@ partial class Program
         else if (!Poe2Packs.Value.ContainsKey(id))
             Console.WriteLine($"[gateway] {remote} {id}: no packs in {Poe2MonsterPacks.DefaultPath} (scripts/re/poe2/monster_varieties.py)");
         // The area's bosses at their rooms' "mapboss" points (wave 75, Game_POE2_BOSSES=1).
-        objects = Poe2BossObjects(remote, id, instanceKey ?? $"{hash:x4}", objects, layout.Points);
+        objects = Poe2BossObjects(remote, id, instanceKey ?? $"{hash:x4}", objects, layout.Points, run is null ? null : layout);
         var monsters = Poe2Monsters.InArea(objects, Poe2Varieties.Value, level, Poe2MonsterLevels.Value, notes);
         monsters = Poe2RarityMonsters(remote, id, monsters, packCells, packOf.Count == 0 ? 0 : packOf.Max() + 1, random, packRows,
             run is null ? null : run.Adjust);
