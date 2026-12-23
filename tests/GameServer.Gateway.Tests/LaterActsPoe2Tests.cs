@@ -185,6 +185,67 @@ public class LaterActsPoe2Tests : IDisposable
     }
 
     [Fact]
+    public void A_walkable_arrival_without_an_external_exit_does_not_trigger_a_terrain_rescue()
+    {
+        // Reduce the G2_10_2 observation to a synthetic marker on open ground, without a gate.
+        var area = Poe2Areas.ById("G2_2")!;
+        var layout = Generated(area.Id, [new("Metadata/MiscellaneousObjects/AreaTransition_Auto", null, "entry", 20, 20, 0)]);
+        var check = RealWorldPoe2Tests.Inspect(area, layout, 1, "TestArrival", 0xc0ffee05);
+        Assert.Equal("no-exit", check.Status);
+        Assert.True(check.Walkable);
+        Assert.Equal(0, check.Gates);
+        Assert.Null(check.Rescue);
+    }
+
+    [Fact]
+    public void A_blocked_arrival_and_a_gate_cut_off_by_terrain_are_distinct()
+    {
+        var area = Poe2Areas.ById("G2_1")!;
+        byte[] cells = new byte[40 * 40];
+        cells[20 * 40 + 4] = 1;
+        var layout = new ServerLevelsPoe2.AreaData("generated", cells, 40, 40,
+            [new("Metadata/MiscellaneousObjects/AreaTransition_Auto", null, "start", 4, 20, 0),
+             new(Animate, null, "door", 36, 20, 0)], new Dictionary<string, int> { ["door"] = 2 });
+        RealWorldPoe2Tests.AreaAudit Check() => RealWorldPoe2Tests.Inspect(area, layout, 1, "TestGate", 0xc0ffee07);
+        Assert.Equal("unreachable-arrival", Check().Status);
+        cells[20 * 40 + 5] = cells[20 * 40 + 36] = 1;
+        Assert.Equal("disconnected", Check().Status);
+        // Two gates lead to the same destination, but only one has a terrain path from entry.
+        layout = layout with { Objects = [.. layout.Objects!, new(Animate, null, "door", 14, 20, 0)] };
+        Array.Fill(cells, (byte)1, 20 * 40 + 6, 9);
+        var partial = Check();
+        Assert.Equal(("partial", 1, 2), (partial.Status, partial.Reachable, partial.Gates));
+        Array.Fill(cells, (byte)1, 20 * 40 + 6, 30);
+        Assert.Equal("connected", Check().Status);
+    }
+
+    [Fact]
+    public async Task A_failed_generation_and_a_failed_rescue_town_never_send_the_player_back_to_themselves()
+    {
+        // G4_12 on the 1.0 audit generated on seed 1 and failed on seed 2. Simulate the
+        // generator boundary, including a failure at the fallback destination itself.
+        var source = new Poe2Areas.Area("G4_12", 0x9090, 1, [], Act: 4);
+        var town = Poe2Areas.ById("G4_town")!;
+        // Include a self-reference in both the connection list and same-act town lookup.
+        Poe2Areas.ServeLaterActs([source, town with { Connections = [town.Id] }]);
+        var levels = new ServerLevelsPoe2(ServerLevelsPoe2.Mode.Prefer, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()),
+            (id, seed) => seed == 1 ? new Poe2Level(id, seed, 2, 2, [1, 1, 1, 1], [], [], new Dictionary<string, Poe2Entrance>(), 0, 0, [])
+                : throw new InvalidOperationException("synthetic overlap failure"), _ => { });
+        var good = await levels.Load(source.Id, 1);
+        Assert.Equal("generated", good.Source);
+        Assert.Null(Program.Poe2LaterRescue("test", source.Hash, good));
+        foreach (var (area, expected) in new[] { (source, town.Id), (town, "G1_town") })
+        {
+            var layout = await levels.Load(area.Id, 2);
+            var check = RealWorldPoe2Tests.Inspect(area, layout, 2, "TestRescue", 0xc0ffee06);
+            Assert.Equal("missing-terrain", check.Status);
+            Assert.False(check.Walkable);
+            Assert.Equal(expected, check.Rescue);
+            Assert.NotEqual(area.Id, check.Rescue);
+        }
+    }
+
+    [Fact]
     public void An_area_that_did_not_generate_sends_the_player_to_a_town()
     {
         var none = new ServerLevelsPoe2.AreaData("none", null, 0, 0, null, new Dictionary<string, int>());

@@ -524,13 +524,15 @@
       "src/GameServer.Gateway/Program.Poe2LaterActs.cs",
       "src/GameServer.Gateway/ServerLevelsPoe2.cs",
       "src/GameServer.Data/Terrain/Generation/Poe2Campaign.cs",
-      "tests/GameServer.Gateway.Tests/LaterActsPoe2Tests.cs"
+      "tests/GameServer.Gateway.Tests/LaterActsPoe2Tests.cs",
+      "tests/GameServer.Gateway.Tests/RealWorldPoe2Tests.LaterAreas.cs",
+      "Agents/docs/re/011-level-generation.md"
     ],
     "test": "LaterActsPoe2Tests",
     "suite": "Gateway",
     "needs": [],
-    "done": false,
-    "proof": ""
+    "done": true,
+    "proof": "Steam 27491293, PoE2 1.0 · RealWorldPoe2Tests.Audit_later_areas_and_rescue_destinations checked 93 areas per seed. Campaign seeds 1 and 2 had 91 and 87 walkable arrivals, with reachable external gates in 72 and 69 areas. LaterActsPoe2Tests verified fallback to a different town after a second generation failure. See Agents/docs/re/011-level-generation.md#world-08-later-area-audit."
   },
   {
     "id": "WORLD-09",

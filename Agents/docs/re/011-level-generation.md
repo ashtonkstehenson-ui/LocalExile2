@@ -24,7 +24,7 @@ Use `scripts/re/levelgen/lg.ps1 poe2 graph G1_town` to inspect the topology, inc
 
 ## Seeds that stop the generator
 
-The camp uses seed 1. Every other area gets a random seed, so a seed that stops the generator can reach a player.
+Auth defaults to seed 1 unless `Game_SEED` is configured. With later acts enabled, `Poe2Areas.CampaignSeed` overrides two seed-1 layouts before the Gateway receives the ticket.
 On Steam build 27491293 with the 1.0 profile, 8 of 240 random seeds failed for G1_4 and none of the same 240 failed for G1_2.
 Six stopped with `Mismatching ground types` and two with `Failed to find suitable fill tile/room`. Three seeds from an earlier sample also stop with `Mismatching ground types`, each in a fresh process:
 
@@ -35,6 +35,36 @@ dotnet scripts/re/levelgen/bin/Release/net10.0/LevelGen.dll poe2 level 252594745
 ```
 
 Without a capture the Gateway then serves the area with no collision, objects or exits. `Poe2LaterRescue` sends players back to town only from later acts. The cause is open. No client trace of these seeds exists, so it is unknown whether the client can build them.
+
+## WORLD-08 later-area audit
+
+Use the [verified private stage](../poe2-1.0.md#run-the-clearfell-route) and its matching installation. For a custom library, set `Game_POE2_BUNDLES` to the same `Bundles2` folder. Run from the repository root without spawn overrides.
+
+```powershell
+$env:Game_POE2_BUILD = '1.0'
+$env:LE2_STAGE = (Resolve-Path 'artifacts/poe2-trial').Path
+$env:LE2_LATER_SEEDS = '1,2'
+$env:LE2_LATER_AREAS = $null
+dotnet test tests/GameServer.Gateway.Tests -c Release --filter FullyQualifiedName~Audit_later_areas --logger 'console;verbosity=detailed'
+```
+
+The audit accepts one to eight distinct seeds and runs serially. Allow several minutes for the full run. Set `$env:LE2_LATER_AREAS = 'G4_12,G4_town'` for a smaller replay or unset `LE2_LATER_SEEDS` to skip the audit. A passing audit verifies each missing layout selected a town other than the failed area. Read the `AUDIT` lines for individual outcomes and `SUMMARY` for totals.
+
+Steam build 27491293, profile 1.0, served 93 areas across G2 (20), G3 (20), G4 (25), G5 (19) and G6 (9). No P-prefixed interludes were served. The historical `P3_1` row was absent from WorldAreas. Both seeds reached the only gate in `G2_7`. At `G3_12` the terrain connected six of seven gates on seed 1 and one of seven on seed 2.
+
+| Seed selection | Areas | Missing terrain | Unusable arrival | Walkable arrival | No external gate | At least one reachable gate |
+|---|---:|---:|---:|---:|---:|---:|
+| Raw 1 | 93 | 3 | 1 | 89 | 17 | 71 |
+| Campaign 1 | 93 | 1 | 1 | 91 | 18 | 72 |
+| Raw and campaign 2 | 93 | 5 | 1 | 87 | 17 | 69 |
+
+Each walkable arrival has a free neighbouring cell. A reachable gate has a cardinal path from the default login to the Gateway trigger region. On both seeds `G5_1` had an unusable arrival, `G5_13` had a walkable arrival disconnected from its gate and eight areas reached only some gates. This terrain check excludes scripted travel, boats, town panels, stairs and live client behaviour.
+
+- Both seeds failed to fill terrain in `G5_15`, selecting `G5_town` for rescue.
+- Seed 2 also selected `G4_town` for `G4_12`, `G4_2_2` and `G4_3_2`, and `G6_town` for `G6_6_2`.
+- Raw seed 1 failed at `G4_8b` and `G6_6_2`, selecting `G4_town` and `G6_town`. Campaign tickets use seeds 2 and 3 respectively. The former reached all three gates. The latter had a walkable arrival without an external gate.
+
+[LaterActsPoe2Tests](../../../tests/GameServer.Gateway.Tests/LaterActsPoe2Tests.cs) reproduces the `G4_12` seed-dependent failure at the generator boundary. A simulated failure of the rescue town itself selects `G1_town` even when the town lists itself as a connection.
 
 ## Comparing local traces
 

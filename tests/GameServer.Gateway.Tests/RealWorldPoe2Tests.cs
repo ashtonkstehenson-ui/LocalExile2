@@ -35,7 +35,7 @@ public sealed class LocalBundles : IDisposable
         return (decoder, files, new TerrainCache(path => files.TryReadFile(path, out var data) ? data : null));
     });
 
-    byte[]? Read(string path) => opened.Value.Files.TryReadFile(path, out var data) ? data : null;
+    internal byte[]? Read(string path) => opened.Value.Files.TryReadFile(path, out var data) ? data : null;
 
     public Poe2Level Generate(string area, uint seed) => Poe2Level.Generate(opened.Value.Terrain, Read, area, seed);
 
@@ -48,7 +48,7 @@ public sealed class LocalBundles : IDisposable
 }
 
 [Collection("Private campaign")]
-public sealed class RealWorldPoe2Tests(ITestOutputHelper output, LocalBundles bundles) : IClassFixture<LocalBundles>
+public sealed partial class RealWorldPoe2Tests(ITestOutputHelper output, LocalBundles bundles) : IClassFixture<LocalBundles>
 {
     static string? SkipReason =>
         string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LE2_STAGE"))
@@ -745,13 +745,7 @@ public sealed class RealWorldPoe2Tests(ITestOutputHelper output, LocalBundles bu
             foreach (var gate in avoid)
             {
                 int radius = InstanceSessionPoe2.ExitReach;
-                // A blocked gate moves to its nearest walkable ring. Match ExitTrigger's tie order.
-                int range = InstanceSessionPoe2.MaxExitTriggerShift;
-                var target = (from dy in Enumerable.Range(-range, 2 * range + 1)
-                              from dx in Enumerable.Range(-range, 2 * range + 1)
-                              where walk(gate.GridX + dx, gate.GridY + dy)
-                              orderby Math.Max(Math.Abs(dx), Math.Abs(dy)), dx * dx + dy * dy
-                              select (X: gate.GridX + dx, Y: gate.GridY + dy)).FirstOrDefault((X: gate.GridX, Y: gate.GridY));
+                var target = Trigger(gate, walk);
                 if (Math.Max(Math.Abs(target.X - spawn.X), Math.Abs(target.Y - spawn.Y)) <= radius) continue;
                 for (int y = target.Y - radius; y <= target.Y + radius; ++y)
                     for (int x = target.X - radius; x <= target.X + radius; ++x)
@@ -782,6 +776,25 @@ public sealed class RealWorldPoe2Tests(ITestOutputHelper output, LocalBundles bu
                 }
                 Visit(x + 1, y); Visit(x - 1, y); Visit(x, y + 1); Visit(x, y - 1);
             }
+        }
+        // A blocked gate moves to its nearest walkable ring. Match ExitTrigger's tie order.
+        static Cell Trigger(AreaTransitionObjectPoe2 gate, Func<int, int, bool> walk)
+        {
+            int range = InstanceSessionPoe2.MaxExitTriggerShift;
+            return (from dy in Enumerable.Range(-range, 2 * range + 1)
+                    from dx in Enumerable.Range(-range, 2 * range + 1)
+                    where walk(gate.GridX + dx, gate.GridY + dy)
+                    orderby Math.Max(Math.Abs(dx), Math.Abs(dy)), dx * dx + dy * dy
+                    select (X: gate.GridX + dx, Y: gate.GridY + dy)).FirstOrDefault((X: gate.GridX, Y: gate.GridY));
+        }
+        public bool CanReachGate(AreaTransitionObjectPoe2 gate, Func<int, int, bool> walk)
+        {
+            var target = Trigger(gate, walk);
+            int r = InstanceSessionPoe2.ExitReach;
+            for (int y = Math.Max(0, target.Y - r); y <= Math.Min(height - 1, target.Y + r); y++)
+                for (int x = Math.Max(0, target.X - r); x <= Math.Min(width - 1, target.X + r); x++)
+                    if (parent[y * width + x] >= 0) return true;
+            return false;
         }
         IEnumerable<Cell> Reachable(Cell target, int r)
         {
