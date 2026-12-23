@@ -104,7 +104,13 @@ partial class Program
             if (destination.Area != active.Hash || destination.Seed != active.Seed
                 || Poe2Endgame.Entered(character, active.Hash, active.Seed, destination.Instance) is not { } current
                 || !ReferenceEquals(current.Run, active.Run))
+            {
+                // Auth has already joined this instance. No client will receive its ticket to leave on disconnect.
+                // Use the discarded destination's ticket so Auth can protect a newer visit to the same instance.
+                if (destination.Ticket != 0 && !(await send(new() { Op = "leave", Ticket = destination.Ticket })).Ok)
+                    Console.WriteLine("[gateway] could not release a superseded map assignment");
                 return new() { Error = "map instance no longer matches this portal" };
+            }
             return destination;
         }
         finally { gate.Release(); }

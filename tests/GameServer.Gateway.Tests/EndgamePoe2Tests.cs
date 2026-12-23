@@ -276,6 +276,41 @@ public class EndgamePoe2Tests : IDisposable
     }
 
     [Fact]
+    public async Task A_replaced_transfer_releases_the_unused_Auth_assignment()
+    {
+        Program.UsePoe2Endgame(Read);
+        using var auth = new Poe2InventorySavesTestsOverlap();
+        uint ticket = await auth.Login("Shared", 0);
+        string character = auth.Ask(new() { Op = "resolve", Ticket = ticket }).Character!;
+        int node = Poe2Endgame.StateOf(character)!.Runnable[0].Id;
+        var old = Poe2Endgame.Activate(character, node, new(1, 65)).Map!;
+        ControlInstance Assignment() => Assert.Single(auth.Ask(new() { Op = "list", Area = old.Hash, Ticket = ticket }).Instances!);
+        uint discarded = 0;
+        Task<ControlResponse> Send(ControlRequest request)
+        {
+            var response = auth.Ask(request);
+            Assert.True(response.Ok, response.Error);
+            if (request.Op == "transfer")
+            {
+                Assert.Contains(character, Assignment().Players);
+                discarded = response.Ticket;
+                Assert.NotNull(Poe2Endgame.Activate(character, node, new(2, 66)).Map);
+            }
+            else
+            {
+                Assert.Equal("leave", request.Op);
+                Assert.Equal(discarded, request.Ticket);
+            }
+            return Task.FromResult(response);
+        }
+        var result = await Program.TransferPoe2Map(character, ticket, Poe2Endgame.TakePortal(character)!, Send);
+        Assert.False(result.Ok);
+        Assert.NotEqual(0u, discarded);
+        Assert.Empty(Assignment().Players);
+        Assert.Equal(Poe2Endgame.Portals, Poe2Endgame.OpenOf(character)!.PortalsLeft);
+    }
+
+    [Fact]
     public async Task An_old_assignment_cannot_bind_a_new_run_or_grant_its_rewards()
     {
         Program.UsePoe2Endgame(Read);
