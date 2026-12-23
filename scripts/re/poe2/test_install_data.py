@@ -117,6 +117,43 @@ class InstallDataTests(unittest.TestCase):
             self.assertEqual(outputs, ["poe2/monster-varieties-later.json", "poe2/monster-packs-later.json",
                                        "poe2/server-objects-later.json"])
 
+    def test_endgame_stage_requires_both_indexes_and_a_full_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "poe2").mkdir()
+            step = "monster_varieties_endgame"
+            (root / "poe2/monster-varieties-endgame.json").write_text("[1]")
+            with self.assertRaises(FileNotFoundError):
+                install_data.validate(root, step, "unknown")
+            (root / "poe2/monster-packs-endgame.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "Empty"):
+                install_data.validate(root, step, "unknown")
+            (root / "poe2/monster-packs-endgame.json").write_text('{"Test":[1]}')
+            self.assertEqual(install_data.validate(root, step, "unknown"),
+                             ["poe2/monster-varieties-endgame.json", "poe2/monster-packs-endgame.json"])
+            with patch.object(sys, "argv", ["install_data.py", "--endgame", "--through", "passives"]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                install_data.main()
+
+    def test_endgame_is_opt_in_and_independent_of_later_acts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for n, args in enumerate([[], ["--later-acts"], ["--endgame"], ["--later-acts", "--endgame"]]):
+                stage = Path(tmp) / str(n)
+
+                def generate(root, stage, steps, build):
+                    self.assertEqual("monster_varieties_endgame" in steps, "--endgame" in args)
+                    self.assertEqual("monster_varieties_later" in steps, "--later-acts" in args)
+                    self.assertNotIn("POE2_ENDGAME", os.environ)
+                    (root / "data").mkdir()
+                    return []
+
+                with patch.dict(os.environ, Game_POE2_BUILD="1.0", POE2_ENDGAME="1"), \
+                        patch.object(sys, "argv", ["install_data.py", "--stage", str(stage), *args]), \
+                        patch.object(install_data, "preflight", return_value=[]), \
+                        patch.object(install_data, "steam_build", return_value="unknown"), \
+                        patch.object(install_data, "generate", generate):
+                    install_data.main()
+
     def test_quest_output_override_is_ignored_while_staging(self):
         with tempfile.TemporaryDirectory() as tmp:
             live = Path(tmp) / "live.json"

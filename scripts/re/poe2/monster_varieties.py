@@ -54,6 +54,8 @@ LEVELS_OUT = os.path.join(REPO, "data", "poe2", "default-monster-stats.json")
 PACKS_OUT = os.path.join(REPO, "data", "poe2", "monster-packs.json")
 LATER_OUT = os.path.join(REPO, "data", "poe2", "monster-varieties-later.json")
 LATER_PACKS_OUT = os.path.join(REPO, "data", "poe2", "monster-packs-later.json")
+ENDGAME_OUT = os.path.join(REPO, "data", "poe2", "monster-varieties-endgame.json")
+ENDGAME_PACKS_OUT = os.path.join(REPO, "data", "poe2", "monster-packs-endgame.json")
 # The minions the player's skills summon: Unearth's Bone Crawler (GrantedEffects UnearthPlayer, MinionType
 # SkeletalConstruct), and those of the other minion skills (Poe2MinionSkills.cs: Raise Zombie, the eight Skeletal
 # gems, Summon Infernal Hound, Raging Spirits).
@@ -207,7 +209,28 @@ def release_ms(variety, key):
     return round(sum(times) / len(times)) if times else None
 
 
-def packs(areas):
+def endgame_pack_links():
+    """Map area IDs to the pack rows referenced directly by EndgameMaps.
+
+    Keep areas with no forward links for the reverse WorldAreas lookup and boss index.
+    Use the same non-town topology check as the Gateway. Row zero is a valid pack.
+    """
+    world = dat.table("WorldAreas")
+    count = len(dat.table("MonsterPacks"))
+    links = {}
+    for entry in dat.table("EndgameMaps"):
+        i = entry["WorldArea"]
+        if i is None or not 0 <= i < len(world):
+            continue
+        area = world[i]
+        if area["IsTown"] or not area["Topologies"] or not area["Id"]:
+            continue
+        links.setdefault(area["Id"], set()).update(
+            p for p in entry["MonsterPacks"] or [] if p is not None and 0 <= p < count)
+    return links
+
+
+def packs(areas, links=None):
     """{area: [{"id", "min", "max", "entries": [[variety id, weight], ...], "weight", "leader", "additional",
     "upgrade"}]}: the MonsterPacks rows of each captured area, which the real server spawns over the level (the level
     generation places none of them). Besides the members (MinCount-MaxCount, each an entry by weight; PORTING-POE2.md,
@@ -228,13 +251,18 @@ def packs(areas):
         if area not in world:
             continue
         rows = []
+        direct = links.get(area, ()) if links else ()
         for i, r in enumerate(dat.table("MonsterPacks")):
             where = r["WorldAreas"] or []
-            if world[area] not in where:
+            reverse = world[area] in where
+            if not reverse and i not in direct:
                 continue
             weights = r["_8"] or []
+            # A direct reference can use a single shared weight. Never index a different area's weight.
+            if not reverse and len(weights) > 1:
+                continue
             row = {"id": r["Id"], "min": r["MinCount"], "max": r["MaxCount"], "entries": entries.get(i, []),
-                   "weight": weights[where.index(world[area])] if len(weights) == len(where) else weights[0] if weights else 1,
+                   "weight": weights[where.index(world[area])] if reverse and len(weights) == len(where) else weights[0] if weights else 1,
                    "upgrade": bool(r["_18"])}
             if r["BossMonsters"] and r["BossMonsterSpawnChance"] > 0:
                 row["leader"] = {"chance": r["BossMonsterSpawnChance"], "count": max(1, r["BossCount"]),
@@ -334,12 +362,23 @@ def main():
     # Wave 99: the result then goes to monster-varieties-later.json and monster-packs-later.json (a superset of the Act 1
     # files, read by the Gateway only with Game_POE2_LATER_ACTS=1), and default-monster-stats.json is not rewritten.
     later = os.environ.get("POE2_LATER_ACTS") == "1"
+    endgame = os.environ.get("POE2_ENDGAME") == "1"
+    if later and endgame:
+        raise ValueError("Generate later campaign and endgame indexes in separate steps")
     out_path, packs_path = (LATER_OUT, LATER_PACKS_OUT) if later else (OUT, PACKS_OUT)
     if later:
         areas = sorted(set(areas) | later_campaign_areas())
-    area_packs = packs(areas)
+    links = None
+    if endgame:
+        out_path, packs_path = ENDGAME_OUT, ENDGAME_PACKS_OUT
+        links = endgame_pack_links()
+        areas = sorted(links)
+        placed = set()
+    else:
+        placed |= set(MINIONS) | set(boss_varieties()) | boss_adds()
+    area_packs = packs(areas, links)
     placed = sorted(placed | {variety for rows in area_packs.values() for r in rows for variety in members(r)}
-                    | bosses(areas) | set(MINIONS) | set(boss_varieties()) | boss_adds())
+                    | bosses(areas))
     table = varieties()
     wanted = [t for t in placed if t in table]
     files = load([table[t][1] for t in wanted])
@@ -443,7 +482,7 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("[\n" + ",\n".join(" " + json.dumps(r, separators=(",", ":")) for r in rows) + "\n]\n")
     print(f"{len(rows)} varieties -> {out_path}", file=sys.stderr)
-    if not later:
+    if not later and not endgame:
         levels = [{"level": i + 1, **{v: r[k] for k, v in LEVEL_FIELDS.items()}} for i, r in enumerate(dat.table("DefaultMonsterStats"))]
         with open(LEVELS_OUT, "w", encoding="utf-8") as f:
             f.write("[\n" + ",\n".join(" " + json.dumps(r, separators=(",", ":")) for r in levels) + "\n]\n")

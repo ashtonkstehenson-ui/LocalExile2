@@ -37,7 +37,9 @@ LATER_STEPS = {
     "monster_varieties_later": ("monster_varieties", {"POE2_LATER_ACTS": "1"}),
     "server_objects_later": ("server_objects", {"POE2_EXTRA_OBJECTS": "campaign-npcs"}),
 }
+OPTIONAL_STEPS = {**LATER_STEPS, "monster_varieties_endgame": ("monster_varieties", {"POE2_ENDGAME": "1"})}
 EXTRA_OUTPUTS = {"monster_varieties_later": ["monster-packs-later"],
+                 "monster_varieties_endgame": ["monster-packs-endgame"],
                  "passives": ["gold-respec-prices"], "mods": ["words"],
                  "monster_varieties": ["default-monster-stats", "monster-packs"]}
 
@@ -171,7 +173,7 @@ def generate(root, stage, steps, build):
                 try:
                     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
                         try:
-                            script, settings = LATER_STEPS.get(name, (name, {}))
+                            script, settings = OPTIONAL_STEPS.get(name, (name, {}))
                             os.environ.update(settings)
                             try:
                                 runpy.run_path(str(scripts / (script + ".py")), run_name="__main__")
@@ -203,6 +205,7 @@ def main():
     parser.add_argument("--through", choices=STEPS, default=STEPS[-1], help="Stop after this step for a partial trial")
     parser.add_argument("--keep", action="store_true", help="Keep extracted files in the stage's cache directory")
     parser.add_argument("--later-acts", action="store_true", help="Include campaign monsters, packs and NPCs beyond Act 1")
+    parser.add_argument("--endgame", action="store_true", help="Index endgame map pack references in a separate pair of files")
     parser.add_argument("--client-tables", action="store_true", help="Preserve all decoded quest and skill rows")
     args = parser.parse_args()
     args.bundles = args.bundles.resolve()
@@ -218,6 +221,10 @@ def main():
         if steps != STEPS:
             parser.error("--later-acts requires the full base stage")
         steps.extend(LATER_STEPS)
+    if args.endgame:
+        if args.through != STEPS[-1]:
+            parser.error("--endgame requires the full base stage")
+        steps.append("monster_varieties_endgame")
     if args.client_tables:
         steps.append("client_tables")
     steamdump = tool("SteamDump", HERE / "steamdump")
