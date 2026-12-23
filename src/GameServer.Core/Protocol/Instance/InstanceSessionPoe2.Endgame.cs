@@ -115,15 +115,15 @@ public sealed partial class InstanceSessionPoe2
         ItemsChanged();
         EndgameLog?.Invoke($"node {node} {map.Area} opened: {run.Describe()}, {map.PortalsLeft} portals");
         sent.Add(Say($"Node {node}: {map.Area} opened ({run.Describe()}), {map.PortalsLeft} portals."));
-        sent.AddRange(EnterOpenMap());
+        sent.AddRange(EnterOpenMap(map.Run));
         return sent;
     }
 
-    private IReadOnlyList<byte[]> EnterOpenMap()
+    private IReadOnlyList<byte[]> EnterOpenMap(Poe2Waystones.MapRun? expected = null)
     {
         if (EndgameCharacter is not { } who || LeavingTo is not null) return [];
         if (_area is null || !Poe2Endgame.IsHub(_area.Hash)) return [Say("The map's portals are in The Ziggurat Refuge.")];
-        if (Poe2Endgame.TakePortal(who) is not { } map) return [Say("No map is open, or its portals are spent.")];
+        if (Poe2Endgame.TakePortal(who, expected) is not { } map) return [Say("No map is open, or its portals are spent.")];
         (LeavingTo, LeavingAtWaypoint, EnteringMap) = (map.Hash, false, map);
         EndgameLog?.Invoke($"through a portal into {map.Area} ({(map.Instance == 0 ? $"new instance, seed {map.Seed}" : $"instance {map.Instance}")}), " +
                            $"{map.PortalsLeft - 1} portals left");
@@ -160,8 +160,8 @@ public sealed partial class InstanceSessionPoe2
         if (MapRun is null || EndgameCharacter is not { } who) yield break;
         if (!_objectiveSet) SetObjective();
         if (_objective == MapObjective.None || !_objectiveLeft.Remove(i) || _objectiveLeft.Count > 0) yield break;
-        if (Poe2Endgame.Complete(who) is not { } revealed) yield break;
         var open = Poe2Endgame.OpenOf(who);
+        if (Poe2Endgame.Complete(who, MapRun) is not { } revealed) yield break;
         EndgameLog?.Invoke($"map objective done: node {open?.Node} completed, revealed {string.Join(", ", revealed)}");
         if (Poe2Endgame.StateOf(who) is { } state) OnAtlas?.Invoke(Poe2Endgame.Save(state));
         yield return Say(_objective == MapObjective.MapBoss ? "Map Boss Defeated: the map is complete." : "All Rare Monsters Defeated: the map is complete.");

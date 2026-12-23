@@ -227,7 +227,7 @@ partial class Program
                 exits = Poe2CaravanExits(remote, opening.Ticket, ticket.Character, area, objects, exits, ticket.QuestFlags);   // wave 90, 99
                 var spawn = Poe2Spawn(remote, opening.Ticket, area, exits, objects, walkable, layout.Points);
                 // Wave 105 (Game_POE2_ENDGAME=1): the character's Atlas, and the waystone run of the map it entered.
-                var mapRun = atlasSaves is null ? null : Poe2EndgameRun(remote, ticket.AtlasKey, ticket.Atlas, area, instance);
+                var mapRun = atlasSaves is null ? null : Poe2EndgameRun(remote, ticket.AtlasKey, ticket.Atlas, area, seed, instance);
                 // The tour only waits for the client's capture: no monsters on the way.
                 // Wave 107: with Game_POE2_PROGRESSION_RULES=1 the instance keeps its monsters (the killed ones stay dead).
                 var (monsters, monsterVisit) = tour is null
@@ -491,8 +491,8 @@ partial class Program
                             var entering = session.EnteringMap;
                             var byPortal = session.LeavingByPortal;   // a town portal: its instance and arrival
                             return TransferPoe2(remote, opening.Ticket, area, session.LeavingTo!.Value, session.LeavingAtWaypoint, keyring, Send,
-                                seed: entering is { Instance: 0 } ? entering.Seed : tourSeed, instance: entering?.Instance ?? byPortal?.Instance ?? 0,
-                                portal: byPortal);
+                                seed: tourSeed, instance: byPortal?.Instance ?? 0, portal: byPortal,
+                                map: entering, atlasKey: ticket.AtlasKey);
                         });
                         if (!moved) { reason = "inventory save failed"; break; }
                     }
@@ -1118,10 +1118,13 @@ partial class Program
     // to this Gateway with that ticket).
     // A seed (the capture tour) asks for a new instance with that seed: the destination's 0x1e carries it.
     static async Task TransferPoe2(string remote, uint ticket, ushort from, ushort area, bool byWaypoint, InstanceKeyring keyring,
-        Func<byte[], string?, Task> send, uint seed = 0, ulong instance = 0, InstanceSessionPoe2.PortalTravel? portal = null)
+        Func<byte[], string?, Task> send, uint seed = 0, ulong instance = 0, InstanceSessionPoe2.PortalTravel? portal = null,
+        Poe2Endgame.OpenMap? map = null, string? atlasKey = null)
     {
-        var r = await InstanceControl.CallAsync(new ControlRequest { Op = "transfer", Ticket = ticket, Area = area, New = seed != 0 && instance == 0,
-            Seed = instance == 0 ? seed : 0, Instance = instance });
+        var r = map is not null && atlasKey is not null
+            ? await TransferPoe2Map(atlasKey, ticket, map, request => InstanceControl.CallAsync(request))
+            : await InstanceControl.CallAsync(new ControlRequest { Op = "transfer", Ticket = ticket, Area = area, New = seed != 0 && instance == 0,
+                Seed = instance == 0 ? seed : 0, Instance = instance });
         // Back through a town portal whose instance is gone (6 min after its last player left): a new one of the area.
         if (!r.Ok && portal is not null && instance != 0)
         {

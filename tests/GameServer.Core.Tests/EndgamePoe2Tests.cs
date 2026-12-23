@@ -122,13 +122,51 @@ public class EndgamePoe2Tests : IDisposable
         Assert.Null(why);
         Assert.Equal((node, Poe2Endgame.Portals), (map!.Node, map.PortalsLeft));
         Assert.Equal(map, Poe2Endgame.TakePortal("Exile"));
-        Poe2Endgame.Entered("Exile", map.Hash, 42);
+        Poe2Endgame.Entered("Exile", map.Hash, map.Seed, 42);
         Assert.Equal(42ul, Poe2Endgame.TakePortal("Exile")!.Instance);
         for (int i = 2; i < Poe2Endgame.Portals; i++) Assert.NotNull(Poe2Endgame.TakePortal("Exile"));
         Assert.Null(Poe2Endgame.TakePortal("Exile"));   // spent
         Assert.Null(Poe2Endgame.Activate("Exile", node, new(3, 67)).Why);   // another waystone opens it again
         Assert.Equal(Poe2Endgame.Portals, Poe2Endgame.OpenOf("Exile")!.PortalsLeft);
         Assert.Contains("not revealed", Poe2Endgame.Activate("Exile", state.Layout.Nodes.First(n => !state.IsRevealed(n.Id)).Id, new(1, 65)).Why);
+    }
+
+    [Fact]
+    public async Task Portal_reservations_overlapping_first_entry_and_completion_keep_one_instance_and_six_uses()
+    {
+        var state = Poe2Endgame.StateOf("Exile")!;
+        var map = Poe2Endgame.Activate("Exile", state.Runnable[0].Id, new(1, 65)).Map!;
+        var first = Poe2Endgame.TakePortal("Exile")!;
+        var allowEntry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entry = Enter();
+        async Task<Poe2Endgame.OpenMap?> Enter()
+        {
+            await allowEntry.Task;
+            return Poe2Endgame.Entered("Exile", first.Hash, first.Seed, 42);
+        }
+        Assert.Equal(5, Poe2Endgame.TakePortal("Exile")!.PortalsLeft);
+        allowEntry.SetResult();
+        Assert.Equal(4, (await entry)!.PortalsLeft);
+        Assert.Null(Poe2Endgame.Entered("Exile", map.Hash, map.Seed, 99));
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var takes = Enumerable.Range(0, 10).Select(async _ =>
+        {
+            await start.Task;
+            return Poe2Endgame.TakePortal("Exile");
+        }).ToArray();
+        var kills = Enumerable.Range(0, 2).Select(async _ =>
+        {
+            await start.Task;
+            return Poe2Endgame.Complete("Exile", map.Run);
+        }).ToArray();
+        start.SetResult();
+        var taken = (await Task.WhenAll(takes)).OfType<Poe2Endgame.OpenMap>().ToArray();
+        Assert.Single((await Task.WhenAll(kills)).OfType<IReadOnlyList<int>>());
+        Assert.Equal([1, 2, 3, 4], taken.Select(t => t.PortalsLeft).Order());
+        Assert.All(taken, portal => Assert.Equal(42ul, portal.Instance));
+        var final = Poe2Endgame.OpenOf("Exile")!;
+        Assert.Equal((0, true, 42ul), (final.PortalsLeft, final.Completed, final.Instance));
+        Assert.True(state.IsCompleted(map.Node));
     }
 
     [Fact]
@@ -202,6 +240,29 @@ public class EndgamePoe2Tests : IDisposable
         Assert.True(state.IsCompleted(node.Id));
         Assert.Contains(node.Id, Assert.Single(saved).Completed);
         Assert.True(Poe2Endgame.OpenOf("Exile")!.Completed);
+    }
+
+    [Fact]
+    public void A_late_boss_kill_cannot_complete_a_replacement_run_in_the_same_area()
+    {
+        var state = Poe2Endgame.StateOf("Exile")!;
+        int node = state.Runnable.First(n => n.Area == Blooming.Id).Id;
+        var roll = new Poe2Waystones.MapRun(1, 65, ItemRarity: 50);
+        var old = Poe2Endgame.Activate("Exile", node, roll).Map!;
+        var saved = new List<SavedAtlasPoe2>();
+        var session = Session(Blooming, monsters: [new(CrowBell, 1, 65,
+            new MonsterObjectPoe2(201, 200, 1, MonsterObjectPoe2.BaseComponents))], run: old.Run, onAtlas: saved.Add);
+        Assert.Equal(InstanceSessionPoe2.MapObjective.MapBoss, session.Objective);
+        session.Handle(Convert.FromHexString("01A500" + Poe2StartingSkills.PunchId.ToString("X8") + "0400FF00" + "00000001" + "00000000"), 0);
+        var replacement = Poe2Endgame.Activate("Exile", node, roll).Map!;
+        Assert.Null(Poe2Endgame.Entered("Exile", old.Hash, old.Seed, 42));
+        Assert.Null(Poe2Endgame.TakePortal("Exile", old.Run));
+        session.Tick(0.4);
+
+        Assert.Empty(saved);
+        Assert.False(state.IsCompleted(node));
+        Assert.Same(replacement, Poe2Endgame.OpenOf("Exile"));
+        Assert.False(replacement.Completed);
     }
 
     static byte[] Chat(string text) => new LoginWriter().U16(InstanceShopPoe2.ChatId).U8(0).WStr(text).U8(0).ToArray();

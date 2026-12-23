@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using GameServer.Core.Accounts;
+using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using GameServer.Data.Terrain.Generation;
 
@@ -37,15 +39,42 @@ partial class Program
 
     /// <summary>The character's Atlas is loaded (its save, else a new one), and in the area of its open map the map's
     /// waystone run, the instance noted for the other portals; null elsewhere or with the endgame off.</summary>
-    internal static Poe2Waystones.MapRun? Poe2EndgameRun(string remote, string character, SavedAtlasPoe2? saved, ushort hash, ulong instance)
+    internal static Poe2Waystones.MapRun? Poe2EndgameRun(string remote, string character, SavedAtlasPoe2? saved, ushort hash, uint seed, ulong instance)
     {
         if (!Poe2Endgame.Enabled) return null;
         var state = Poe2Endgame.StateOf(character, saved);
-        if (Poe2Endgame.RunIn(character, hash) is not { } map) return null;
-        Poe2Endgame.Entered(character, hash, instance);
+        if (Poe2Endgame.Entered(character, hash, seed, instance) is not { } map) return null;
         Console.WriteLine($"[gateway] {remote} endgame: {character} in node {map.Node} {map.Area} (instance {instance}), {map.Run.Describe()}; " +
                           $"{map.PortalsLeft} portals left, Atlas seed {state?.Seed}");
         return map.Run;
+    }
+
+    // A second portal can be taken while Auth is still assigning the first instance. Serialize the assignments
+    // for this run only, and use the current instance rather than the one recorded when the portal was taken.
+    static readonly ConditionalWeakTable<Poe2Waystones.MapRun, SemaphoreSlim> MapTransfers = new();
+
+    internal static async Task<ControlResponse> TransferPoe2Map(string character, uint ticket, Poe2Endgame.OpenMap portal,
+        Func<ControlRequest, Task<ControlResponse>> send)
+    {
+        var gate = MapTransfers.GetValue(portal.Run, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            if (Poe2Endgame.OpenOf(character) is not { } active || !ReferenceEquals(active.Run, portal.Run))
+                return new() { Error = "map has been replaced" };
+            var destination = await send(new()
+            {
+                Op = "transfer", Ticket = ticket, Area = active.Hash, Instance = active.Instance,
+                New = active.Instance == 0, Seed = active.Instance == 0 ? active.Seed : 0
+            });
+            if (!destination.Ok) return destination;
+            if (destination.Area != active.Hash || destination.Seed != active.Seed
+                || Poe2Endgame.Entered(character, active.Hash, active.Seed, destination.Instance) is not { } current
+                || !ReferenceEquals(current.Run, active.Run))
+                return new() { Error = "map instance no longer matches this portal" };
+            return destination;
+        }
+        finally { gate.Release(); }
     }
 
     /// <summary>An endgame map the server could not generate sends the player back to the hub at once (wave 91 left 11 of
