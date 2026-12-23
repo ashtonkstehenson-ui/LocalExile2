@@ -17,7 +17,7 @@ public sealed partial class InstanceSessionPoe2
     {
         var inventory = click.InventoryId == _mainInventory.InventoryId ? _mainInventory : EquipmentOf(click.InventoryId);
         if (click.InherentSkill != 0 || inventory?.Find(click.ItemId) is not { } host || !host.Item.Identified
-            || !Poe2Uniques.IsReflectionWeapon(host.Item) || host.Item.InherentSkill is not { } innate
+            || host.Item.DeferredCraft is not null || !Poe2Uniques.IsReflectionWeapon(host.Item) || host.Item.InherentSkill is not { } innate
             || _gemTable.FindHash(innate.TypeHash) is not { Effect.Id: "ReflectionPlayer" } skill
             || click.Socket >= innate.Sockets.Count) return [];
         var slots = innate.Sockets.ToArray();

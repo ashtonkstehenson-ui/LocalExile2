@@ -36,8 +36,9 @@ public sealed partial class InstanceSessionPoe2
             .GroupBy(d => d.ShardId!).Where(g => _itemTypes.ContainsKey(g.Key)).Select(g => (_itemTypes[g.Key], g.Sum(d => d.Count)))];
 
     private bool CanSell(Item item, Poe2Items.ItemType type) =>
-        _saleDisenchant ? Poe2Shops.Disenchant(item) is { ShardId: { } id, Count: > 0 } && _itemTypes.ContainsKey(id)
-            : Poe2Shops.SellPrice(item, type, _modTable) > 0;
+        item.DeferredCraft is null && (_saleDisenchant
+            ? Poe2Shops.Disenchant(item) is { ShardId: { } id, Count: > 0 } && _itemTypes.ContainsKey(id)
+            : Poe2Shops.SellPrice(item, type, _modTable) > 0);
 
     // Each sale's offers get new inventory ids (a sale after an accepted one in the same window is a new trade).
     private uint _saleCount;

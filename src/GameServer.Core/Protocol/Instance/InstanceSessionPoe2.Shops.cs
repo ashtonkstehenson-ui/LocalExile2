@@ -44,7 +44,7 @@ public sealed partial class InstanceSessionPoe2
 
     private IReadOnlyList<byte[]> Sell(Poe2Inventory from, Poe2Inventory.Entry entry)
     {
-        if (!_shopOpen || _itemTypesByHash.GetValueOrDefault(entry.Item.TypeHash) is not { } type) return [];
+        if (!_shopOpen || entry.Item.DeferredCraft is not null || _itemTypesByHash.GetValueOrDefault(entry.Item.TypeHash) is not { } type) return [];
         int gold = Poe2Shops.SellPrice(entry.Item, type, _modTable);
         if (gold <= 0 || from.Remove(entry.Id) is not { } removed) return [];
         _gold = (uint)Math.Min(uint.MaxValue, (ulong)_gold + (ulong)gold);

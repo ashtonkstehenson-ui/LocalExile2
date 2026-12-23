@@ -22,7 +22,8 @@ public sealed partial class InstanceSessionPoe2
     private IReadOnlyList<byte[]> DropHeld(double now)
     {
         if (_area is { Town: true }) return [];
-        if (_cursor.Items.FirstOrDefault() is not { } held || _cursor.Remove(held.Id) is not { } gone) return [];
+        if (_cursor.Items.FirstOrDefault() is not { } held || held.Item.DeferredCraft is not null
+            || _cursor.Remove(held.Id) is not { } gone) return [];
         var at = Walk.Cell(now);
         var ground = new WorldItemObjectPoe2(at.X, at.Y, held.Item);
         uint id = _nextItemId++;
@@ -35,7 +36,7 @@ public sealed partial class InstanceSessionPoe2
     // a red "QuestItem" line instead); a typed /destroy of one is refused here too, so that a quest is not lost.
     private IReadOnlyList<byte[]> DestroyHeld()
     {
-        if (_cursor.Items.FirstOrDefault() is not { } held) return [];
+        if (_cursor.Items.FirstOrDefault() is not { } held || held.Item.DeferredCraft is not null) return [];
         if (_itemTypesByHash.GetValueOrDefault(held.Item.TypeHash) is { } type && _quests.QuestItemOf(type.Id) is not null) return [];
         if (_cursor.Remove(held.Id) is not { } gone) return [];
         ItemsChanged();

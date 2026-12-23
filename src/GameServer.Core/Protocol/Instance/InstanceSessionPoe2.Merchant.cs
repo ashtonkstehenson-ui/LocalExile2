@@ -73,6 +73,7 @@ public sealed partial class InstanceSessionPoe2
         foreach (var tab in _stashTabs.Where(IsMerchantTab))
             foreach (var entry in tab.Items.ToList())
             {
+                if (entry.Item.DeferredCraft is not null) continue;
                 if (InstanceAsyncTradePoe2.ParseNote(entry.Item.Note) is not { } price || !_itemTypes.TryGetValue(price.TypeId, out var currency)) continue;
                 int per = Math.Max(1, currency.MaxStack);
                 var stacks = Enumerable.Repeat(((byte)currency.Width, (byte)currency.Height), (price.Amount + per - 1) / per).ToArray();

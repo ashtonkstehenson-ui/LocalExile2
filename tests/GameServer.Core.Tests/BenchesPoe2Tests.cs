@@ -245,6 +245,16 @@ public class BenchesPoe2Tests
     static string Json(IEnumerable<SavedItem> items) => System.Text.Json.JsonSerializer.Serialize(items);
 
     [Fact]
+    public void Salvage_refuses_gear_with_an_unresolved_socket()
+    {
+        var body = Quality10Socket1 with { Craft = new(Quality: 10, Sockets: [0xdead]) };
+        var session = Session([Poe2Benches.ToolsUsed], [body]);
+        ClickBench(session);
+        Assert.Empty(session.Handle(SalvageMessage(Main, Assert.Single(session.MainInventory).Id), 2));
+        Assert.Equal(body.Craft, Assert.Single(session.SavedItems).Craft);
+    }
+
+    [Fact]
     public void Quality_and_a_socket_are_both_paid_once_and_saved_together()
     {
         var saves = new List<IReadOnlyList<SavedItem>>();

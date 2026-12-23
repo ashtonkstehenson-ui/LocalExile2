@@ -64,7 +64,7 @@ public sealed partial class InstanceSessionPoe2
     private IReadOnlyList<byte[]> SalvageItem(uint inventoryId, uint itemId)
     {
         if (_salvageBench == 0 || inventoryId != _mainInventory.InventoryId || _mainInventory.Find(itemId) is not { } entry
-            || _itemTypesByHash.GetValueOrDefault(entry.Item.TypeHash) is not { } type) return [];
+            || entry.Item.DeferredCraft is not null || _itemTypesByHash.GetValueOrDefault(entry.Item.TypeHash) is not { } type) return [];
         var rewards = Poe2Benches.Salvage(entry.Item, type, SalvageRandom);
         if (rewards.Count == 0 || rewards.Any(r => !_itemTypes.ContainsKey(r.Currency))) return [];
         var given = rewards.Select(r => (Type: _itemTypes[r.Currency], r.Count)).ToList();
