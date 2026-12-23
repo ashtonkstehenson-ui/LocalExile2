@@ -111,6 +111,23 @@ On Steam build **27353744**, the first 17 steps completed and produced 21 JSON f
 All 134 inventory definitions matched the installed table. The plain topology variant changes from 57 to 58.
 Selecting the older variant on the new build prevented Clearfell Encampment from generating.
 
+### Include endgame encounters in the private stage
+
+Add `--endgame` to a full generation to include the optional map monster tables.
+It works independently of `--later-acts`. For a fresh combined stage, run
+
+```powershell
+python -B scripts/re/poe2/install_data.py --stage artifacts/poe2-maps --later-acts --endgame
+python -B scripts/re/poe2/install_data.py --verify artifacts/poe2-maps
+```
+
+The generator follows both the map's pack references and the pack's area references.
+It writes `monster-varieties-endgame.json` and `monster-packs-endgame.json` under
+the stage's `data/poe2`. The Gateway reads them from its corresponding private
+data directory with `Game_POE2_ENDGAME=1`. Existing campaign rows take priority.
+The additional tables do not grant hub access. A pack reference alone cannot
+establish that a layout is reachable or that its objective can be completed.
+
 ### Generate the Echo catalogue
 
 The private stage includes `mods.json` and `item-types.json`. The optional unique catalogue is a separate
