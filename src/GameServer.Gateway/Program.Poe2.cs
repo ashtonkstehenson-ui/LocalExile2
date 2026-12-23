@@ -1138,7 +1138,7 @@ partial class Program
             : await InstanceControl.CallAsync(new ControlRequest { Op = "transfer", Ticket = ticket, Area = area, New = seed != 0 && instance == 0,
                 Seed = instance == 0 ? seed : 0, Instance = instance });
         // Back through a town portal whose instance is gone (6 min after its last player left): a new one of the area.
-        if (!r.Ok && portal is not null && instance != 0)
+        if (!r.Ok && map is null && portal is not null && instance != 0)
         {
             Console.WriteLine($"[gateway] {remote} portal's instance {instance} of 0x{area:x4} is gone ({r.Error}): a new one");
             (r, portal) = (await InstanceControl.CallAsync(new ControlRequest { Op = "transfer", Ticket = ticket, Area = area }), portal with { ArriveAt = null });

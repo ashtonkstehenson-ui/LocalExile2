@@ -292,7 +292,10 @@ ground. The entrance must still reach the resulting position. A valid marker sta
 leaves campaign placements and the underlying terrain unchanged.
 
 The [Core portal tests](../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs) cover six entries per waystone
-and reject late completion after the same map opens again. The [Gateway tests](../../tests/GameServer.Gateway.Tests/EndgamePoe2Tests.cs)
+and reject late completion after the same map opens again. Clicking the hub's return portal and using
+`/atlas enter` draw from the same six entries. A return click must match the current cast, run, area and instance.
+Replacing the portal during the walk leaves the new portal and the entry count intact.
+The [Gateway tests](../../tests/GameServer.Gateway.Tests/EndgamePoe2Tests.cs)
 hold the first assignment open to check that a second portal waits for the same instance. These checks use
 simulated sessions. Live portal travel still needs verification.
 

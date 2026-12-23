@@ -12,7 +12,17 @@ public static class Poe2TownPortals
 {
     /// <summary>An open portal: where it stands (<paramref name="Area"/> HASH16, <paramref name="Instance"/>, the cell) and
     /// the town it leads to.</summary>
-    public sealed record Open(ushort Area, ulong Instance, int X, int Y, ushort Town);
+    public sealed record Open(ushort Area, ulong Instance, int X, int Y, ushort Town)
+    {
+        public MapCast? FromMap { get; init; }
+    }
+
+    // Each cast is distinct, even when a second one opens at the same cell of the same run. A stale click
+    // must not close its replacement via the record equality check in Close.
+    public sealed class MapCast(Poe2Waystones.MapRun run)
+    {
+        public Poe2Waystones.MapRun Run { get; } = run;
+    }
 
     static readonly ConcurrentDictionary<string, Open> ByCharacter = new(StringComparer.Ordinal);
 

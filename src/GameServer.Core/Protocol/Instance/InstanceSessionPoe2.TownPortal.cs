@@ -212,7 +212,10 @@ public sealed partial class InstanceSessionPoe2
         var (x, y) = _walkable is { } walkable && !walkable(px + 3, py) ? (px, py) : (px + 3, py);
         var p = new StandingPortal(NewObjectId(), x, y, town.Hash, Back: false);
         _portal = p;
-        Poe2TownPortals.Set(PortalCharacter, new(_area.Hash, PortalInstance, x, y, town.Hash));
+        Poe2TownPortals.Set(PortalCharacter, new(_area.Hash, PortalInstance, x, y, town.Hash)
+        {
+            FromMap = MapRun is null ? null : new(MapRun),
+        });
         PortalLog?.Invoke($"town portal 0x{p.Id:x} opens at ({x}, {y}) of {_area.Id} instance {PortalInstance}, to {town.Id}");
         yield return InstanceProtocolPoe2.CreateObject(p.Id, InstanceEntities.ObjectTypeHash(PortalObjectPoe2.MetadataPath),
             new PortalObjectPoe2(x, y, TownPortalType, Look: PortalObjectPoe2.Opening).Blob());
@@ -231,7 +234,14 @@ public sealed partial class InstanceSessionPoe2
         {
             // Only the click that closes it goes through. A portal taken or replaced since it was shown here, also by one
             // in another instance of the same area, leads nowhere and leaves the character's new portal open.
-            if (p.Open is not { } open || !Poe2TownPortals.Close(PortalCharacter, open)) return null;
+            if (p.Open is not { } open) return null;
+            if (open.FromMap is not null || Poe2Areas.EndgameAreas.Any(a => a.Hash == open.Area))
+            {
+                if (!EndgameOn || EndgameCharacter is not { } who ||
+                    Poe2Endgame.TakePortal(who, fromTown: (PortalCharacter, open)) is not { } map) return null;
+                EnteringMap = map;
+            }
+            else if (!Poe2TownPortals.Close(PortalCharacter, open)) return null;
             (LeavingTo, LeavingAtWaypoint, LeavingByPortal) = (open.Area, false, new PortalTravel(open.Instance, (open.X, open.Y)));
             PortalLog?.Invoke($"back through the portal to 0x{open.Area:x4} instance {open.Instance} at ({open.X}, {open.Y}); the portal closes");
         }

@@ -122,13 +122,18 @@ public static class Poe2Endgame
 
     /// <summary>Takes a portal into the character's open map: the map as it was (its instance to enter, 0 for a new one),
     /// or null when no map is open or no portal is left.</summary>
-    public static OpenMap? TakePortal(string character, Poe2Waystones.MapRun? expected = null)
+    public static OpenMap? TakePortal(string character, Poe2Waystones.MapRun? expected = null,
+        (string? Owner, Poe2TownPortals.Open Portal)? fromTown = null)
     {
         if (!States.TryGetValue(character, out var state)) return null;
         lock (state.Gate)
         {
             if (!Open.TryGetValue(character, out var map) || map.PortalsLeft <= 0
                 || expected is not null && !ReferenceEquals(expected, map.Run)) return null;
+            // A return click must win the original cast and one of this run's six entries together.
+            if (fromTown is { } back && (!ReferenceEquals(back.Portal.FromMap?.Run, map.Run)
+                || back.Portal.Area != map.Hash || map.Instance == 0 || back.Portal.Instance != map.Instance
+                || !Poe2TownPortals.Close(back.Owner, back.Portal))) return null;
             Open[character] = map with { PortalsLeft = map.PortalsLeft - 1 };
             return map;
         }

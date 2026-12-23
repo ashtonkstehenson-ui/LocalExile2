@@ -502,6 +502,66 @@ public class EndgamePoe2Tests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("last entry")]
+    [InlineData("spent")]
+    [InlineData("replaced map")]
+    [InlineData("replaced portal")]
+    [InlineData("wrong instance")]
+    [InlineData("wrong area")]
+    [InlineData("missing run")]
+    public void Clicking_the_hub_return_uses_a_portal_only_for_the_current_map_and_instance(string scenario)
+    {
+        var node = Poe2Endgame.StateOf("Exile")!.Runnable.First(n => n.Area == Blooming.Id);
+        var map = Poe2Endgame.Activate("Exile", node.Id, new(1, 65)).Map!;
+        Assert.NotNull(Poe2Endgame.Entered("Exile", map.Hash, map.Seed, 42));
+        for (int i = 1; i < Poe2Endgame.Portals; i++) Assert.NotNull(Poe2Endgame.TakePortal("Exile"));
+
+        void Cast(ulong instance)
+        {
+            var field = Session(scenario == "wrong area" ? Savanna : Blooming,
+                run: scenario == "missing run" ? null : map.Run, portalInstance: instance);
+            field.Handle(Convert.FromHexString("00D000"), 0);
+            field.Tick(2);
+            Assert.Equal(Hub.Hash, field.TownPortal!.Value.LeadsTo);
+        }
+        Cast(scenario == "wrong instance" ? 41ul : 42ul);
+        var town = Session(Hub, flags: ["EndGameAvailable"], portalInstance: 1);
+        town.Tick(0);
+        var p = town.TownPortal!.Value;
+        var click = Convert.FromHexString($"01A5002000C2660400FF08{p.Id:X8}{p.X:X8}{p.Y:X8}");
+        town.Handle(click, 1);
+
+        // Other sessions can use the last entry or replace the map or portal during the approach.
+        if (scenario == "spent") Assert.NotNull(Poe2Endgame.TakePortal("Exile"));
+        if (scenario == "replaced map")
+        {
+            var next = Poe2Endgame.Activate("Exile", node.Id, new(1, 65)).Map!;
+            Assert.NotNull(Poe2Endgame.Entered("Exile", next.Hash, next.Seed, 43));
+        }
+        if (scenario == "replaced portal") Cast(42);
+        var active = Poe2Endgame.OpenOf("Exile")!;
+        var open = Poe2TownPortals.Of("Exile")!;
+        town.Tick(3);
+        if (scenario != "last entry")
+        {
+            Assert.Null(town.LeavingTo);
+            Assert.Null(town.EnteringMap);
+            Assert.Null(town.LeavingByPortal);
+            Assert.Same(active, Poe2Endgame.OpenOf("Exile"));
+            Assert.Same(open, Poe2TownPortals.Of("Exile"));
+            return;
+        }
+
+        Assert.Equal(map.Hash, town.LeavingTo);
+        Assert.Same(map.Run, town.EnteringMap!.Run);
+        Assert.Equal(42ul, town.EnteringMap.Instance);
+        Assert.Equal(new InstanceSessionPoe2.PortalTravel(42, (open.X, open.Y)), town.LeavingByPortal);
+        Assert.Null(Poe2TownPortals.Of("Exile"));
+        Assert.Equal(0, Poe2Endgame.OpenOf("Exile")!.PortalsLeft);
+        Assert.Null(Poe2Endgame.TakePortal("Exile"));
+    }
+
     [Fact]
     public void A_cast_portal_returns_to_the_prepared_instance_across_overlapping_visits()
     {
@@ -702,6 +762,7 @@ public class EndgamePoe2Tests : IDisposable
             EndgameOn = on, EndgameCharacter = "Exile", MapRun = run, OnAtlas = onAtlas, PrepareMap = prepare,
             CommitWaystone = commitCost,
             TownPortalOn = portalInstance != 0, PortalCharacter = "Exile", PortalInstance = portalInstance,
+            TownPortalSpot = area.Town ? (210, 200, 0f) : null,
         };
         session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
         return session;
