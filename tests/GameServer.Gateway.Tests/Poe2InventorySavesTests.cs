@@ -6,6 +6,76 @@ namespace GameServer.Gateway.Tests;
 public class Poe2InventorySavesTests
 {
     [Fact]
+    public async Task A_waystone_waits_for_the_older_save_and_its_own_acknowledgement_only()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var replies = Enumerable.Range(0, 3)
+            .Select(_ => new TaskCompletionSource<ControlResponse>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var sent = new TaskCompletionSource<ControlRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<ControlRequest>();
+        var writes = new Poe2InventorySaves(7, Poe2InventorySaves.InSession(42, (request, token) =>
+        {
+            calls.Add(request);
+            if (calls.Count == 2) sent.SetResult(request);
+            return replies[calls.Count - 1].Task.WaitAsync(token);
+        }), Assert.Fail);
+        var kept = new SavedItem(1, 0, 0, 123, 1);
+        writes.Save([kept, new(1, 1, 0, 456, 1)], []);
+        var older = writes.Drain();
+        var remaining = new List<SavedItem> { kept };
+        var debit = Task.Run(() => writes.CommitWaystone(remaining));
+        while (ReferenceEquals(older, writes.Drain())) await Task.Delay(1, timeout.Token);
+        remaining.Clear(); // the queued write owns a snapshot
+        Assert.False(sent.Task.IsCompleted);
+        replies[0].SetResult(new() { Ok = true });
+        var request = await sent.Task.WaitAsync(timeout.Token);
+        Assert.Equal(("set_items", 7u, 42ul), (request.Op, request.Ticket, request.Session));
+        Assert.Equal(kept, Assert.Single(request.Items!));
+        Assert.Null(request.Stash);
+        Assert.Null(request.GuildStash);
+        Assert.Null(request.Progress);
+
+        writes.SaveProgress(100, 10);
+        Assert.False(debit.IsCompleted);
+        replies[1].SetResult(new() { Ok = true });
+        Assert.True(await debit.WaitAsync(timeout.Token));
+        Assert.False(writes.Drain().IsCompleted);
+        replies[2].SetResult(new() { Ok = true });
+        Assert.True(await writes.Drain());
+        Assert.Equal(["set_items", "set_items", "set_progress"], calls.Select(c => c.Op));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_uncertain_save_closes_the_session_without_retrying_a_waystone(bool olderSave)
+    {
+        using var closed = new CancellationTokenSource();
+        var reply = new TaskCompletionSource<ControlResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var errors = new List<string>();
+        var writes = new Poe2InventorySaves(7, (_, token) =>
+        {
+            calls++;
+            started.SetResult();
+            return reply.Task.WaitAsync(token);
+        }, error => { errors.Add(error); closed.Cancel(); });
+        // Closing the session may need the save queue while activation is waiting.
+        using var registration = closed.Token.Register(() => writes.Drain());
+        if (olderSave) writes.Save([], []);
+        var debit = Task.Run(() => writes.CommitWaystone([]));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        reply.SetException(new IOException("lost acknowledgement"));
+        Assert.False(await debit.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(closed.IsCancellationRequested);
+        Assert.Equal(nameof(IOException), Assert.Single(errors));
+        writes.Save([]);
+        Assert.False(await writes.TransferOnceSaved(() => throw new InvalidOperationException("transferred")));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task An_older_cursor_save_must_finish_before_a_stash_deposit_or_transfer()
     {
         var first = new TaskCompletionSource<ControlResponse>(TaskCreationOptions.RunContinuationsAsynchronously);

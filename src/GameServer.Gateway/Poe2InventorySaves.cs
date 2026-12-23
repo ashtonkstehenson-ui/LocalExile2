@@ -29,9 +29,14 @@ internal sealed class Poe2InventorySaves(uint ticket, Func<ControlRequest, Cance
     public void SaveProgress(uint experience, uint gold) =>
         Queue(new ControlRequest { Op = "set_progress", Ticket = ticket, Experience = experience, Gold = gold });
 
-    void Queue(ControlRequest request)
+    // Activation is synchronous. Wait outside the queue lock for this exact inventory write, never for a later
+    // snapshot that could fail after Auth has already accepted the debit.
+    public bool CommitWaystone(IReadOnlyList<SavedItem> items) =>
+        Queue(new ControlRequest { Op = "set_items", Ticket = ticket, Items = [.. items] }).GetAwaiter().GetResult();
+
+    Task<bool> Queue(ControlRequest request)
     {
-        lock (_gate) _tail = WriteAfter(_tail, request);
+        lock (_gate) return _tail = WriteAfter(_tail, request);
     }
 
     // Auth refuses a snapshot from a session that is no longer the last to have loaded the character or the stash.
@@ -66,12 +71,12 @@ internal sealed class Poe2InventorySaves(uint ticket, Func<ControlRequest, Cance
     {
         // A later inventory-only snapshot may depend on an earlier transfer into or out of the stash.
         // Stop this session on the first uncertain write instead of committing partial state.
-        if (!await previous) return false;
+        if (!await previous.ConfigureAwait(false)) return false;
         string error;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var reply = await send(request, timeout.Token);
+            var reply = await send(request, timeout.Token).ConfigureAwait(false);
             if (reply.Ok) return true;
             error = reply.Error ?? "no answer";
         }

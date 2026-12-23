@@ -135,6 +135,22 @@ public sealed class Poe2InventorySavesTestsOverlap : IDisposable
     }
 
     [Fact]
+    public async Task Only_the_session_that_last_loaded_the_character_can_commit_a_waystone()
+    {
+        var earlier = await Enter("Shared", 0, "First");
+        var stone = new SavedItem(1, 1, 0, 789, 1);
+        earlier.Saves.Save([Coin, stone]);
+        Assert.True(await earlier.Saves.Drain());
+        var current = await Enter("Shared", 0, "First");
+
+        Assert.False(earlier.Saves.CommitWaystone([Coin]));
+        Assert.Contains("newer session", Assert.Single(earlier.Errors));
+        Stored("First", [Coin, stone], [], []);
+        Assert.True(current.Saves.CommitWaystone([Coin]));
+        Stored("First", [Coin], [], []);
+    }
+
+    [Fact]
     public async Task A_character_entered_again_is_not_overwritten_by_its_earlier_session()
     {
         var before = await Enter("Shared", 0, "First");

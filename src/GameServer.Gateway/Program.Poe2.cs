@@ -306,6 +306,7 @@ partial class Program
                 {
                     StashLayouts = Poe2StashLayoutTable.Value,
                     OnTrade = inventorySaves.SaveTrade,
+                    CommitWaystone = inventorySaves.CommitWaystone,
                     // The walk values for the client's monster path search (Poe2Pathfinder; Game_POE2_MONSTER_CLIENT_PATH).
                     WalkArea = layout.Cells is { } walkCells ? Poe2Pathfinder.Area.FromGrid(walkCells, layout.Width, layout.Height) : null,
                     RecreateCheckpoints = Poe2CheckpointRecreate,
