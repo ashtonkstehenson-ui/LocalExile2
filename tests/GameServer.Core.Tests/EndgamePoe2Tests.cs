@@ -301,6 +301,62 @@ public class EndgamePoe2Tests : IDisposable
     }
 
     [Fact]
+    public void A_rare_and_unique_objective_survives_portal_travel_and_completes_only_once()
+    {
+        static Poe2Monster Target(string name, MonsterRarity rarity) => new(name, 1, 65,
+            new MonsterObjectPoe2(201, 200, 1, MonsterObjectPoe2.BaseComponents) { Rarity = rarity });
+        static void Defeat(InstanceSessionPoe2 session, int index, double at)
+        {
+            var punch = Convert.FromHexString($"01A500{Poe2StartingSkills.PunchId:X8}0400FF08{session.MonsterId(index):X8}000000C9000000C8");
+            session.Handle(punch, at);
+            session.Tick(at + 0.4);
+            Assert.Equal(0, session.MonsterLife(index));
+        }
+
+        var state = Poe2Endgame.StateOf("Exile")!;
+        var node = state.Runnable.First(n => n.Area == Blooming.Id);
+        var encounter = new Poe2MapEncounter(Enumerable.Repeat((byte)1, 202 * 201).ToArray(), 202, 201, (200, 200),
+            [Target("Normal", MonsterRarity.Normal), Target("Rare", MonsterRarity.Rare), Target("Unique", MonsterRarity.Unique)]);
+        var hub = Session(Hub, flags: ["EndGameAvailable"], items: [new SavedItem(1, 0, 0, Waystone.Hash, 1)], prepare: _ => encounter);
+        hub.Handle(Chat($"/atlas run {node.Id}"), 0);
+        var map = hub.EnteringMap!;
+        Assert.NotNull(Poe2Endgame.Entered("Exile", map.Hash, map.Seed, 87));
+        var saved = new List<SavedAtlasPoe2>();
+        var memory = new Poe2InstanceMonsters();
+        var visit = memory.Enter("map|87", () => map.Encounter!.Monsters);
+        var first = Session(Blooming, flags: ["EndGameAvailable"], monsters: visit.Monsters, run: map.Run, onAtlas: saved.Add);
+        Assert.Equal(InstanceSessionPoe2.MapObjective.RareMonsters, first.Objective);
+        Defeat(first, 0, 0);
+        Assert.False(state.IsCompleted(node.Id));
+        Defeat(first, 1, 1);
+        Assert.False(state.IsCompleted(node.Id));
+        Assert.Empty(saved);
+        first.Handle(Chat("/atlas hub"), 2);
+        Assert.Equal(Hub.Hash, first.LeavingTo);
+        memory.Leave(visit, i => first.MonsterLife(i) <= 0);
+
+        var back = Session(Hub, flags: ["EndGameAvailable"]);
+        back.Handle(Chat("/atlas enter"), 0);
+        Assert.Equal(87ul, back.EnteringMap!.Instance);
+        Assert.Same(map.Run, back.EnteringMap.Run);
+        Assert.Equal(Poe2Endgame.Portals - 2, Poe2Endgame.OpenOf("Exile")!.PortalsLeft);
+        var returned = memory.Enter($"map|{back.EnteringMap.Instance}", () => throw new InvalidOperationException("Rerolled the map"));
+        Assert.Equal("Unique", Assert.Single(returned.Monsters).VarietyId);
+        var second = Session(Blooming, monsters: returned.Monsters, run: back.EnteringMap.Run, onAtlas: saved.Add);
+        Assert.Equal(InstanceSessionPoe2.MapObjective.RareMonsters, second.Objective);
+        Defeat(second, 0, 0);
+        Assert.True(state.IsCompleted(node.Id));
+        Assert.Contains(node.Id, Assert.Single(saved).Completed);
+        // Deliver the same kill from an overlapping visit whose own copy of the last target was still alive.
+        var duplicate = Session(Blooming, monsters: returned.Monsters, run: back.EnteringMap.Run, onAtlas: saved.Add);
+        Defeat(duplicate, 0, 0);
+        Assert.Single(saved);
+        Assert.Equal([0, node.Id], state.Completed);
+        memory.Leave(returned, i => second.MonsterLife(i) <= 0);
+        Assert.Equal(3, memory.Killed("map|87"));
+    }
+
+    [Fact]
     public void Killing_the_map_boss_completes_the_node_and_saves_the_atlas()
     {
         var state = Poe2Endgame.StateOf("Exile")!;
@@ -310,6 +366,7 @@ public class EndgamePoe2Tests : IDisposable
         Poe2Monster[] monsters =
         [
             new(CrowBell, 1, 65, new MonsterObjectPoe2(201, 200, 1, MonsterObjectPoe2.BaseComponents)),
+            new("NonBossRare", 2, 65, new MonsterObjectPoe2(250, 250, 100, MonsterObjectPoe2.BaseComponents) { Rarity = MonsterRarity.Rare }),
             new("Metadata/Monsters/Zombies/CourtGuardZombieUnarmed", 1736, 65, new MonsterObjectPoe2(260, 260, 100, MonsterObjectPoe2.BaseComponents)),
         ];
         var session = Session(Blooming, monsters: monsters, run: map!.Run, onAtlas: saved.Add);
@@ -318,6 +375,7 @@ public class EndgamePoe2Tests : IDisposable
         session.Handle(Convert.FromHexString("01A500" + Poe2StartingSkills.PunchId.ToString("X8") + "0400FF00" + "00000001" + "00000000"), 0);
         session.Tick(0.4);
 
+        Assert.Equal(100, session.MonsterLife(1));  // a named boss takes priority over every rare
         Assert.True(state.IsCompleted(node.Id));
         Assert.Contains(node.Id, Assert.Single(saved).Completed);
         Assert.True(Poe2Endgame.OpenOf("Exile")!.Completed);
