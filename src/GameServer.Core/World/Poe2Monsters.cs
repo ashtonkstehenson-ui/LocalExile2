@@ -153,6 +153,9 @@ public static class Poe2Monsters
     /// <see cref="DefaultPath"/> written apart), read only with Game_POE2_LATER_ACTS=1.</summary>
     public const string LaterPath = "data/poe2/monster-varieties-later.json";
 
+    /// <summary>Optional varieties for maps. The Gateway loads them only with Game_POE2_ENDGAME=1.</summary>
+    public const string EndgamePath = "data/poe2/monster-varieties-endgame.json";
+
     /// <summary>Act 1's varieties with the later file's added; Act 1's row wins for an Id both have.</summary>
     public static IReadOnlyDictionary<string, Variety> WithLater(IReadOnlyDictionary<string, Variety> act1, IReadOnlyDictionary<string, Variety> later)
     {

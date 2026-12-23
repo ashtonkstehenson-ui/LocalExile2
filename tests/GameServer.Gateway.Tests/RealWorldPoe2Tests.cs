@@ -123,6 +123,14 @@ public sealed class RealWorldPoe2Tests(ITestOutputHelper output, LocalBundles bu
             Assert.NotEmpty(Poe2Monsters.Load(Path.Combine(stage, Poe2Monsters.LaterPath)));
             Assert.NotEmpty(Poe2MonsterPacks.Load(Path.Combine(stage, Poe2MonsterPacks.LaterPath)));
         }
+        if (manifest.RootElement.GetProperty("steps").EnumerateArray().Any(x => x.GetString() == "monster_varieties_endgame"))
+        {
+            var mapTypes = Program.Poe2EndgameVarieties(varieties, Path.Combine(stage, Poe2Monsters.EndgamePath), on: true);
+            var mapPacks = Program.Poe2EndgamePacks(packs, Path.Combine(stage, Poe2MonsterPacks.EndgamePath), on: true);
+            Assert.True(mapTypes.Count > varieties.Count);
+            Assert.Contains(mapPacks, area => !packs.ContainsKey(area.Key) && area.Key.StartsWith("Map", StringComparison.Ordinal)
+                && area.Value.Any(pack => pack.Entries.Any(e => e.Weight > 0 && mapTypes.ContainsKey(e.Variety))));
+        }
         var warrior = Poe2Classes.Of(CharacterClass.Warrior);
         var club = Poe2Items.StartingWeapon(itemTypes, warrior.Index)!;
         CheckMillerGem(warrior, club, itemTypes, gems, quests, types);

@@ -13,6 +13,39 @@ partial class Program
 {
     internal static readonly bool Poe2EndgameOn = Environment.GetEnvironmentVariable("Game_POE2_ENDGAME") == "1";
 
+    // Optional map tables supplement whichever campaign tables were enabled. Keep campaign rows on shared IDs.
+    internal static IReadOnlyDictionary<string, Poe2Monsters.Variety> Poe2EndgameVarieties(
+        IReadOnlyDictionary<string, Poe2Monsters.Variety> campaign, string path = Poe2Monsters.EndgamePath, bool? on = null)
+    {
+        if (!(on ?? Poe2EndgameOn) || ReadMapTable(path, Poe2Monsters.Load) is not { Count: > 0 } maps) return campaign;
+        var merged = Poe2Monsters.WithLater(campaign, maps);
+        Console.WriteLine($"[gateway] Game_POE2_ENDGAME: {merged.Count - campaign.Count} additional monster varieties");
+        return merged;
+    }
+
+    internal static IReadOnlyDictionary<string, IReadOnlyList<Poe2MonsterPacks.Pack>> Poe2EndgamePacks(
+        IReadOnlyDictionary<string, IReadOnlyList<Poe2MonsterPacks.Pack>> campaign, string path = Poe2MonsterPacks.EndgamePath,
+        bool? on = null)
+    {
+        if (!(on ?? Poe2EndgameOn) || ReadMapTable(path, Poe2MonsterPacks.Load) is not { Count: > 0 } maps) return campaign;
+        var merged = Poe2MonsterPacks.WithLater(campaign, maps);
+        Console.WriteLine($"[gateway] Game_POE2_ENDGAME: packs for {merged.Count - campaign.Count} additional areas");
+        return merged;
+    }
+
+    // An unreadable supplement must not fault the shared Lazy<T> for every campaign session.
+    static IReadOnlyDictionary<string, T>? ReadMapTable<T>(string path, Func<string, IReadOnlyDictionary<string, T>> load)
+    {
+        try { return load(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+                                   or ArgumentException or InvalidOperationException or KeyNotFoundException or FormatException
+                                   or IndexOutOfRangeException)
+        {
+            Console.WriteLine($"[gateway] Game_POE2_ENDGAME: ignoring {Path.GetFileName(path)} ({e.GetType().Name})");
+            return null;
+        }
+    }
+
     static void StartPoe2Endgame()
     {
         if (!Poe2EndgameOn) return;

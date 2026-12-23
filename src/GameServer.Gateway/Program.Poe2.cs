@@ -890,7 +890,7 @@ partial class Program
     static readonly Lazy<IReadOnlyDictionary<string, Poe2Monsters.Variety>> Poe2Varieties = new(() =>
     {
         Poe2AnimationClockReport();
-        return Poe2LaterVarieties(Poe2Monsters.Load());
+        return Poe2EndgameVarieties(Poe2LaterVarieties(Poe2Monsters.Load()));
     });
 
     // The animation clock's data (data/poe2/animation-clips.json, scripts/re/poe2/animation_clips.py) and its startup line:
@@ -942,7 +942,8 @@ partial class Program
         return minion;
     }
 
-    static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<Poe2MonsterPacks.Pack>>> Poe2Packs = new(() => Poe2LaterPacks(Poe2MonsterPacks.Load()));
+    static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<Poe2MonsterPacks.Pack>>> Poe2Packs = new(() =>
+        Poe2EndgamePacks(Poe2LaterPacks(Poe2MonsterPacks.Load())));
 
     // The monsters the area's capture (or generation) places, and the packs the server spreads over its walk map (data/poe2/monster-packs.json),
     // of the varieties in data/poe2/monster-varieties.json.

@@ -52,6 +52,9 @@ public static class Poe2MonsterPacks
     /// with Game_POE2_LATER_ACTS=1.</summary>
     public const string LaterPath = "data/poe2/monster-packs-later.json";
 
+    /// <summary>Optional map packs. The Gateway loads them only with Game_POE2_ENDGAME=1.</summary>
+    public const string EndgamePath = "data/poe2/monster-packs-endgame.json";
+
     /// <summary>Act 1's packs with the later file's areas added; an area both have keeps Act 1's.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<Pack>> WithLater(IReadOnlyDictionary<string, IReadOnlyList<Pack>> act1,
         IReadOnlyDictionary<string, IReadOnlyList<Pack>> later)
