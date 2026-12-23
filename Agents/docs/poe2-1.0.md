@@ -291,6 +291,11 @@ If a map boss marker is blocked, preparation can place that boss one cell north,
 ground. The entrance must still reach the resulting position. A valid marker stays in place. This adjustment
 leaves campaign placements and the underlying terrain unchanged.
 
+After preparation, the Gateway waits for Auth to confirm the inventory write before publishing the new map.
+A rejected save leaves the previous run intact. If the reply was lost, reconnect to check the stored inventory.
+The Gateway cannot tell whether Auth committed the debit in that case and does not retry it. Open maps live
+in memory, so the debit and map creation cannot survive every process failure as a single transaction.
+
 The [Core portal tests](../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs) cover six entries per waystone
 and reject late completion after the same map opens again. Clicking the hub's return portal and using
 `/atlas enter` draw from the same six entries. A return click must match the current cast, run, area and instance.
@@ -307,7 +312,11 @@ the hub remains. Missing or invalid tier levels fall back to 64 plus the tier un
 [EndgamePoe2Tests](../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs) uses synthetic monsters and instance memory
 to check a town portal out of a map and an Atlas portal back into it. The last target grants completion once across
 overlapping visits. A named boss takes priority over other rare targets. The Gateway uses this instance memory
-when `Game_POE2_PROGRESSION_RULES=1`.
+when `Game_POE2_PROGRESSION_RULES=1`. Each kill is credited by its index in the original encounter, even when
+a returning session only sees the surviving monsters. A replacement run starts with its own targets.
+
+The [map readiness diagnostic](../../scripts/dev/MapReadiness/README.md) checks preparation, six portal
+reservations per accepted map and refusal of a seventh entry using an isolated private stage.
 
 Generated hub exits and the World panel pin require endgame travel to be enabled for the session
 and use the same access check as `/atlas hub`. A saved waypoint alone cannot unlock the hub.
