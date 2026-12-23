@@ -149,7 +149,8 @@ partial class Program
                 var (area, seed, instance) = (ticket.Area, ticket.Seed, ticket.Instance);
                 // The area's walk grid and objects: its capture, or the server's own generation (ServerLevelsPoe2), started
                 // now so it runs while the client loads the area.
-                var areaData = ServerLevelsPoe2.Shared.Load(Poe2AreaId(area), seed);
+                var prepared = PreparedFor(ticket.Character, area, seed, instance);
+                var areaData = prepared is null ? LoadPoe2Layout(Poe2AreaId(area), seed) : Task.FromResult(prepared.Layout);
 
                 var ciphers = keyring.Ciphers(opening.Ticket);
                 var gate = new SemaphoreSlim(1, 1);
@@ -205,21 +206,18 @@ partial class Program
                 var tour = Poe2TourState.Value;
                 if (Poe2Walkmap.Recording || tour is not null) Poe2Announce(area, seed);
                 var layout = await areaData;
-                // The boss framework (wave 75, Game_POE2_BOSSES=1) places bosses at their rooms' "mapboss" points.
-                if (Poe2AreaId(area) is "G1_1" or "G1_town" || Poe2Bosses.Enabled || Poe2QuestObjectsOn || Poe2QuestKillsOn || Poe2TileNpcsOn) layout = await ServerLevelsPoe2.Shared.WithPoints(layout, Poe2AreaId(area), seed);   // wave 102: quest chests, tiles, boss spots
-                // A capture records no fixed heights: the room lines' come from the generation (the Tree of Souls' Hooded One).
-                layout = await ServerLevelsPoe2.Shared.WithHeights(layout, Poe2AreaId(area), seed);
                 var walkable = Poe2Walkability(remote, area, seed, layout);
                 var (exits, objects) = Poe2Layout(remote, area, seed, layout);
                 exits = Poe2CaravanExits(remote, opening.Ticket, ticket.Character, area, objects, exits, ticket.QuestFlags);   // wave 90, 99
-                var spawn = Poe2Spawn(remote, opening.Ticket, area, exits, objects, walkable, layout.Points);
+                var spawn = Poe2Spawn(remote, opening.Ticket, area, exits, objects, walkable, layout.Points, prepared?.Spawn);
                 // Wave 105 (Game_POE2_ENDGAME=1): the character's Atlas, and the waystone run of the map it entered.
                 var mapRun = Poe2EndgameRun(remote, ticket.Character, ticket.Atlas, area, instance);
                 // The tour only waits for the client's capture: no monsters on the way.
                 // Wave 107: with Game_POE2_PROGRESSION_RULES=1 the instance keeps its monsters (the killed ones stay dead).
                 var (monsters, monsterVisit) = tour is null
                     ? Poe2InstanceMonstersFor(remote, Poe2ChestKey(area, instance), () =>
-                        Poe2AreaMonsters(remote, area, seed, objects, layout, [spawn, .. exits.Select(e => (e.GridX, e.GridY))], Poe2ChestKey(area, instance), mapRun))
+                        prepared?.Monsters ?? Poe2AreaMonsters(remote, area, seed, objects, layout, [spawn, .. exits.Select(e => (e.GridX, e.GridY))], Poe2ChestKey(area, instance), mapRun),
+                        keepForMap: prepared is not null)
                     : ([], null);
                 var questFlagSet = new HashSet<string>(ticket.QuestFlags, StringComparer.Ordinal);
                 var serverObjects = Poe2AreaServerObjects(remote, area,
@@ -300,6 +298,7 @@ partial class Program
                     RecreateCheckpoints = Poe2CheckpointRecreate,
                     SendCurrentCheckpoint = Poe2CheckpointCurrent, CheckpointTravel = Poe2CheckpointTravel,   // wave 86
                     LaterActsTravel = Poe2LaterActsOn,   // wave 90: the caravan's stops, the towns' connections
+                    PrepareMap = map => PreparePoe2Map(remote, map),
                     // Wave 105: the hub, the waystone runs and the map objectives (Game_POE2_ENDGAME=1).
                     EndgameOn = Poe2Endgame.Enabled, EndgameCharacter = ticket.Character, MapRun = mapRun,
                     OnAtlas = atlas => _ = SavePoe2Atlas(remote, opening.Ticket, atlas),
@@ -826,6 +825,16 @@ partial class Program
             }
     }
 
+    // Use the same room points (boss spots, quest chests, tiles) and fixed object heights for preflight and entry.
+    static async Task<ServerLevelsPoe2.AreaData> LoadPoe2Layout(string area, uint seed)
+    {
+        var levels = ServerLevelsPoe2.Shared;
+        var layout = await levels.Load(area, seed);
+        if (area is "G1_1" or "G1_town" || Poe2Bosses.Enabled || Poe2QuestObjectsOn || Poe2QuestKillsOn || Poe2TileNpcsOn)
+            layout = await levels.WithPoints(layout, area, seed);
+        return await levels.WithHeights(layout, area, seed);
+    }
+
     // The area's walk map: its capture (data/walkability/<id>_seed<seed>.bin, scripts/walkmaps/poe2_walkmap.py) or the
     // server's generation of it (ServerLevelsPoe2), or null: the walk estimate then goes through walls.
     static Func<int, int, bool>? Poe2Walkability(string remote, ushort area, uint seed, ServerLevelsPoe2.AreaData layout)
@@ -1026,7 +1035,7 @@ partial class Program
     // Clearfell Encampment.
     internal static (int X, int Y) Poe2Spawn(string remote, uint ticket, ushort hash, IReadOnlyList<AreaTransitionObjectPoe2> exits,
         IReadOnlyList<Poe2Areas.PlacedObject> objects, Func<int, int, bool>? walkable,
-        IReadOnlyList<GameServer.Data.Terrain.Generation.Poe2RoomPoint>? points = null)
+        IReadOnlyList<GameServer.Data.Terrain.Generation.Poe2RoomPoint>? points = null, (int X, int Y)? mapSpawn = null)
     {
         bool transferred = Poe2Areas.CameFrom.TryRemove(ticket, out var came);
         ushort from = came?.From ?? 0;
@@ -1054,6 +1063,7 @@ partial class Program
             return (1095, 307);
         }
         if (came is { ByPortal: true } && Poe2PortalArrival(remote, came, objects, walkable) is { } byPortal) return byPortal;
+        if (mapSpawn is { } entryCell) return entryCell;
         if (came is { ByWaypoint: true } && Poe2Areas.WaypointArrival(objects, walkable) is { } byWaypoint)
         {
             Console.WriteLine($"[gateway] {remote} arrives at ({byWaypoint.X}, {byWaypoint.Y}), by the waypoint");

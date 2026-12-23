@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 
 namespace GameServer.Gateway.Tests;
@@ -74,6 +75,25 @@ public class EndgamePoe2Tests : IDisposable
         Poe2Endgame.Reset();
         Poe2Areas.ServeEndgame([]);
         (Poe2Endgame.Rules, Poe2Endgame.Enabled) = (null, false);
+    }
+
+    [Fact]
+    public void The_checked_layout_and_monsters_are_reused_only_for_the_accepted_run()
+    {
+        Program.UsePoe2Endgame(Read);
+        var state = Poe2Endgame.StateOf("Exile")!;
+        var layout = new ServerLevelsPoe2.AreaData("generated", [1, 1], 2, 1, [], new Dictionary<string, int>());
+        var rare = new Poe2Monster("Rare", 1, 65, new MonsterObjectPoe2(1, 0, 1, MonsterObjectPoe2.BaseComponents)
+            { Rarity = MonsterRarity.Rare });
+        var checkedMap = new Program.PreparedMap(layout, (0, 0), [rare]);
+        var map = Poe2Endgame.Activate("Exile", state.Runnable[0].Id, Poe2Waystones.Run(1, []), _ => checkedMap).Map!;
+        Assert.Same(checkedMap, Program.PreparedFor("Exile", map.Hash, map.Seed, 13));
+        Assert.Null(Program.PreparedFor("Other", map.Hash, map.Seed, 13));
+        Assert.Null(Program.PreparedFor("Exile", map.Hash, map.Seed + 1, 13));
+        Assert.Null(Program.PreparedFor("Exile", 6510, map.Seed, 13));
+        Poe2Endgame.Entered("Exile", map.Hash, 13);
+        Assert.Same(checkedMap, Program.PreparedFor("Exile", map.Hash, map.Seed, 13));
+        Assert.Null(Program.PreparedFor("Exile", map.Hash, map.Seed, 14));
     }
 
     [Fact]

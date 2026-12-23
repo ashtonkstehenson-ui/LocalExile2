@@ -181,6 +181,68 @@ public class EndgamePoe2Tests : IDisposable
         Assert.Equal(Poe2Endgame.Portals - 2, Poe2Endgame.OpenOf("Exile")!.PortalsLeft);
     }
 
+    [Theory]
+    [InlineData("missing", "the map could not be generated")]
+    [InlineData("empty", "no map boss or rare monster was placed")]
+    [InlineData("inactive", "no map boss or rare monster was placed")]
+    [InlineData("cut off", "a required monster is cut off from the entrance")]
+    [InlineData("bad entrance", "no walkable map entrance")]
+    public void A_failed_map_keeps_the_waystone_and_a_retry_spends_it_once(string failure, string reason)
+    {
+        var state = Poe2Endgame.StateOf("Exile")!;
+        var node = state.Runnable.First(n => n.Area == Blooming.Id);
+        var rare = new Poe2Monster("Rare", 1, 65, new MonsterObjectPoe2(2, 0, 1, MonsterObjectPoe2.BaseComponents)
+            { Rarity = MonsterRarity.Rare });
+        var valid = new Poe2MapEncounter([1, 1, 1], 3, 1, (0, 0), [rare]);
+        Poe2MapEncounter? roll = failure switch
+        {
+            "missing" => null,
+            "empty" => valid with { Monsters = [] },
+            "inactive" => valid with { Monsters = [rare with { Dormant = true }, rare with { Object = rare.Object with { Life = 0 } }] },
+            "cut off" => valid with { Cells = [1, 0, 1], Monsters = [rare, rare with { Object = rare.Object with { GridX = 0 } }] },
+            _ => valid with { Spawn = (3, 0) },
+        };
+        var seeds = new HashSet<uint>();
+        var saves = new List<IReadOnlyList<SavedItem>>();
+        var hub = Session(Hub, flags: ["EndGameAvailable"], items: [new SavedItem(1, 0, 0, Waystone.Hash, 1, ItemLevel: 62)],
+            prepare: map => { Assert.True(seeds.Add(map.Seed)); return roll; }, onItems: saves.Add);
+        var original = Assert.Single(hub.MainInventory);
+        for (int i = 1; i <= 2; i++)
+        {
+            var message = Assert.Single(hub.Handle(Chat($"/atlas run {node.Id}"), i));
+            Assert.Equal(InstanceShopPoe2.ChatLine($"Cannot run node {node.Id}: {reason}. You kept your waystone. Try again."), message);
+            Assert.Same(original, Assert.Single(hub.MainInventory));
+            Assert.Empty(saves);
+            Assert.True(state.CanRun(node.Id));
+            Assert.Null(hub.LeavingTo);
+            Assert.Null(hub.EnteringMap);
+            Assert.Null(Poe2Endgame.OpenOf("Exile"));
+        }
+        roll = valid;
+        hub.Handle(Chat($"/atlas run {node.Id}"), 3);
+        Assert.Equal(3, seeds.Count);
+        Assert.Equal(Blooming.Hash, hub.LeavingTo);
+        Assert.Empty(hub.MainInventory);
+        Assert.DoesNotContain(Assert.Single(saves), i => i.TypeHash == Waystone.Hash);
+        Assert.Same(valid, hub.EnteringMap!.Encounter);
+        Assert.Equal(Poe2Endgame.Portals - 1, Poe2Endgame.OpenOf("Exile")!.PortalsLeft);
+        Assert.True(state.CanRun(node.Id));
+        var entered = Session(Blooming, monsters: valid.Monsters, run: hub.EnteringMap.Run);
+        Assert.Equal(InstanceSessionPoe2.MapObjective.RareMonsters, entered.Objective);
+    }
+
+    [Fact]
+    public void A_refused_replacement_keeps_the_previous_portals()
+    {
+        var state = Poe2Endgame.StateOf("Exile")!;
+        var old = Poe2Endgame.Activate("Exile", state.Runnable[0].Id, new(1, 65)).Map!;
+        Assert.NotNull(Poe2Endgame.TakePortal("Exile"));
+        var before = Poe2Endgame.OpenOf("Exile");
+        Assert.Null(Poe2Endgame.Activate("Exile", state.Runnable[1].Id, new(3, 67), _ => null).Map);
+        Assert.Same(before, Poe2Endgame.OpenOf("Exile"));
+        Assert.Equal(old.Seed, Poe2Endgame.TakePortal("Exile")!.Seed);
+    }
+
     [Fact]
     public void Killing_the_map_boss_completes_the_node_and_saves_the_atlas()
     {
@@ -210,13 +272,14 @@ public class EndgamePoe2Tests : IDisposable
 
     static InstanceSessionPoe2 Session(Poe2Areas.Area area, IEnumerable<string>? flags = null, bool on = true,
         IEnumerable<SavedItem>? items = null, IReadOnlyList<Poe2Monster>? monsters = null, Poe2Waystones.MapRun? run = null,
-        Action<SavedAtlasPoe2>? onAtlas = null)
+        Action<SavedAtlasPoe2>? onAtlas = null, Func<Poe2Endgame.OpenMap, Poe2MapEncounter?>? prepare = null,
+        Action<IReadOnlyList<SavedItem>>? onItems = null)
     {
         var player = new PlayerObjectPoe2(GridX: 200, GridY: 200, Life: 58, Mana: 48, ClassRow: 6, Skills: [.. WarriorSkills]);
         var session = new InstanceSessionPoe2(player, walkSpeed: 10, questFlags: flags, quests: Poe2Quests.Empty, area: area,
             itemTypes: new Dictionary<string, Poe2Items.ItemType> { [Waystone.Id] = Waystone }, items: items, monsters: monsters,
-            random: new Random(1))
-        { EndgameOn = on, EndgameCharacter = "Exile", MapRun = run, OnAtlas = onAtlas };
+            random: new Random(1), onItems: onItems)
+        { EndgameOn = on, EndgameCharacter = "Exile", MapRun = run, OnAtlas = onAtlas, PrepareMap = prepare };
         session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
         return session;
     }

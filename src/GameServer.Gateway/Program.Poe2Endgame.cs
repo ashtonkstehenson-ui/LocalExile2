@@ -49,6 +49,41 @@ partial class Program
         return map.Run;
     }
 
+    // Keep the accepted layout and roll together on the open map. Neither eviction from the level cache nor a second
+    // random pack roll can turn a paid run into a map with no targets.
+    internal sealed record PreparedMap(ServerLevelsPoe2.AreaData Layout, (int X, int Y) Entry, IReadOnlyList<Poe2Monster> Roll)
+        : Poe2MapEncounter(Layout.Cells!, Layout.Width, Layout.Height, Entry, Roll);
+
+    internal static PreparedMap? PreparedFor(string character, ushort hash, uint seed, ulong instance) =>
+        Poe2Endgame.RunIn(character, hash) is { Encounter: PreparedMap prepared } map &&
+            map.Seed == seed && (map.Instance == 0 || map.Instance == instance) ? prepared : null;
+
+    static Poe2MapEncounter? PreparePoe2Map(string remote, Poe2Endgame.OpenMap map)
+    {
+        if (Poe2TourState.Value is not null) return null; // no monsters during a capture tour
+        try
+        {
+            var layout = LoadPoe2Layout(map.Area, map.Seed).GetAwaiter().GetResult();
+            if (layout.Source == "none" || layout.Cells is null || layout.Objects is null ||
+                layout.Width <= 0 || layout.Height <= 0 || (long)layout.Width * layout.Height != layout.Cells.Length) return null;
+            var (exits, objects) = Poe2Layout(remote, map.Hash, map.Seed, layout);
+            var walkable = layout.Walkable!;
+            var arrival = Poe2Areas.Arrival(Poe2Endgame.Hub!.Hash, exits, objects, walkable)
+                ?? Poe2Travel.FallbackArrival(objects, exits, walkable);
+            if (arrival is not { } spawn || !walkable(spawn.X, spawn.Y)) return null;
+            var monsters = Poe2AreaMonsters(remote, map.Hash, map.Seed, objects, layout,
+                [spawn, .. exits.Select(e => (e.GridX, e.GridY))], $"new-map|{map.Seed}", map.Run);
+            return new PreparedMap(layout, spawn, monsters);
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or InvalidDataException or UnauthorizedAccessException
+                                   or System.ComponentModel.Win32Exception or ArgumentException or OverflowException
+                                   or IndexOutOfRangeException or System.Text.Json.JsonException)
+        {
+            Console.WriteLine($"[gateway] {remote} could not prepare {map.Area} seed {map.Seed}: {e.GetType().Name}");
+            return null;
+        }
+    }
+
     /// <summary>An endgame map the server could not generate sends the player back to the hub at once (wave 91 left 11 of
     /// the 154 maps failing); null elsewhere.</summary>
     internal static ushort? Poe2EndgameRescue(string remote, ushort hash, ServerLevelsPoe2.AreaData layout)

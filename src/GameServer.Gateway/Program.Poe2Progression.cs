@@ -10,11 +10,11 @@ partial class Program
 
     /// <summary>The instance's monsters for this entry: rolled by <paramref name="roll"/> each time with the rules off;
     /// with them on, the instance's kept list without the ones killed (rolled on its first entry). The visit is null
-    /// with the rules off.</summary>
+    /// with the rules off, except that a prepared waystone encounter must preserve its kills across portals.</summary>
     static (IReadOnlyList<Poe2Monster> Monsters, Poe2InstanceMonsters.Visit? Visit) Poe2InstanceMonstersFor(string remote, string key,
-        Func<IReadOnlyList<Poe2Monster>> roll)
+        Func<IReadOnlyList<Poe2Monster>> roll, bool keepForMap = false)
     {
-        if (!Poe2ProgressionRules.Enabled) return (roll(), null);
+        if (!keepForMap && !Poe2ProgressionRules.Enabled) return (roll(), null);
         var visit = Poe2InstanceMemory.Enter(key, roll);
         if (!visit.Rolled)
             Console.WriteLine($"[gateway] {remote} instance {key}: {visit.Monsters.Count} monsters left, {Poe2InstanceMemory.Killed(key)} killed before");
