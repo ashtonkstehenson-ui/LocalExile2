@@ -144,6 +144,9 @@ public static class Poe2Monsters
     {
         if (!File.Exists(path)) return new Dictionary<string, Variety>();
         var rows = JsonSerializer.Deserialize<Variety[]>(File.ReadAllText(path), JsonOptions) ?? [];
+        if (rows.Any(v => v is null || string.IsNullOrWhiteSpace(v.Id) || v.Components is null ||
+                          v.Components.Any(string.IsNullOrWhiteSpace)))
+            throw new JsonException("A monster variety needs an id and a valid component list.");
         return rows.ToDictionary(v => v.Id, StringComparer.OrdinalIgnoreCase);
     }
 
