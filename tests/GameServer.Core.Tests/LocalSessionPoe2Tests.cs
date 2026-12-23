@@ -176,8 +176,10 @@ public class LocalSessionPoe2Tests
 
         // Another visit earns experience and puts scrolls in the stash before the purchase is tried again.
         var scrolls = new SavedItem(0x800, 1, 2, Market.Scroll.Hash, 5);
+        var visit = market.Handle(new() { Op = "resolve" });
+        Assert.True(visit.Ok);
         Assert.True(market.Handle(new() { Op = "set_progress", Experience = 175, Gold = 100 }).Ok);
-        Assert.True(market.Handle(new() { Op = "set_items", Items = [], Stash = [scrolls] }).Ok);
+        Assert.True(market.Handle(new() { Op = "set_items", Session = visit.Session, Items = [], Stash = [scrolls] }).Ok);
 
         var retried = market.Join();
         Assert.Empty(retried.MainInventory);
@@ -247,13 +249,15 @@ public class LocalSessionPoe2Tests
 
         public ControlResponse Handle(ControlRequest request) => _directory.Handle(request with { Ticket = _ticket });
 
-        public IReadOnlyList<SavedItem> Stash => Handle(new() { Op = "resolve" }).Stash!;
+        // Resolving again replaces the writer. Inspect the database without opening another session.
+        Character Trader => Accounts.FindCharacter("Trader")!;
+        public IReadOnlyList<SavedItem> Stash => Accounts.GetAccount(Trader.AccountId)!.Poe2Stash ?? [];
 
         /// <summary>The character and its stash as the next login finds them.</summary>
         public string Saved()
         {
-            var r = Handle(new() { Op = "resolve" });
-            return State(r.Experience, r.Gold, r.Items!, r.Stash!);
+            var trader = Trader;
+            return State(trader.Experience, trader.Gold, trader.Items ?? [], Stash);
         }
 
         public static string State(uint experience, uint gold, IEnumerable<SavedItem> items, IEnumerable<SavedItem> stash) =>
@@ -303,11 +307,11 @@ public class LocalSessionPoe2Tests
             };
             var session = new InstanceSessionPoe2(new PlayerObjectPoe2(GridX: 200, GridY: 200, Life: 100, Mana: 30, Experience: r.Experience), walkSpeed: 10,
                 itemTypes: Types, serverObjects: [renly], quests: Poe2Quests.Empty, area: Poe2Areas.ById("G1_town"), gold: r.Gold, items: r.Items,
-                random: new Random(0), onItems: items => Save(new() { Op = "set_items", Items = [.. items] }),
+                random: new Random(0), onItems: items => Save(new() { Op = "set_items", Session = r.Session, Items = [.. items] }),
                 onProgress: (experience, gold) => Save(new() { Op = "set_progress", Experience = experience, Gold = gold }))
             {
                 SaleWithShop = true,
-                OnTrade = (items, progress) => Save(new() { Op = "set_items", Items = [.. items], Progress = progress }),
+                OnTrade = (items, progress) => Save(new() { Op = "set_items", Session = r.Session, Items = [.. items], Progress = progress }),
             };
             session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
             session.Handle(Convert.FromHexString("01A5002000C2660400FF0800001001000000D2000000C8"), 0);
