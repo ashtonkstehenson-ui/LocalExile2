@@ -32,6 +32,9 @@ public sealed partial class InstanceSessionPoe2
     /// quantity and rarity.</summary>
     public Poe2Waystones.MapRun? MapRun { get; init; }
 
+    /// <summary>Positions of this visit's living monsters in the original map roll. Null for an unfiltered roll.</summary>
+    public IReadOnlyList<int>? MapMonsterIndices { get; init; }
+
     /// <summary>Roll the actual encounter before any portal or inventory changes. Null in standalone simulations.</summary>
     public Func<Poe2Endgame.OpenMap, Poe2MapEncounter?>? PrepareMap { get; init; }
 
@@ -52,7 +55,6 @@ public sealed partial class InstanceSessionPoe2
     public enum MapObjective { None, MapBoss, RareMonsters }
 
     private MapObjective _objective;
-    private HashSet<int> _objectiveLeft = [];
     private bool _objectiveSet;
 
     private IReadOnlyList<byte[]>? HandleEndgame(ReadOnlySpan<byte> message)
@@ -154,11 +156,11 @@ public sealed partial class InstanceSessionPoe2
     private void SetObjective()
     {
         _objectiveSet = true;
-        if (MapRun is null || _area is null) return;
-        (_objective, _objectiveLeft) = Poe2MapEncounter.ObjectiveFor(_area.Id, _monsters);
+        if (MapRun is null || _area is null || EndgameCharacter is not { } who) return;
+        (_objective, int remaining) = Poe2Endgame.ObjectiveOf(who, MapRun, _monsters);
         EndgameLog?.Invoke(_objective == MapObjective.None
             ? $"{_area.Id}: no map boss and no rare monster placed, the node cannot be completed here"
-            : $"{_area.Id}: objective {_objective}, {_objectiveLeft.Count} to defeat");
+            : $"{_area.Id}: objective {_objective}, {remaining} to defeat");
     }
 
     /// <summary>The map's objective (after the first kill; None outside a map run).</summary>
@@ -169,9 +171,10 @@ public sealed partial class InstanceSessionPoe2
     {
         if (MapRun is null || EndgameCharacter is not { } who) yield break;
         if (!_objectiveSet) SetObjective();
-        if (_objective == MapObjective.None || !_objectiveLeft.Remove(i) || _objectiveLeft.Count > 0) yield break;
+        if (_objective == MapObjective.None) yield break;
+        int originalIndex = MapMonsterIndices?[i] ?? i;
         var open = Poe2Endgame.OpenOf(who);
-        if (Poe2Endgame.Complete(who, MapRun) is not { } revealed) yield break;
+        if (Poe2Endgame.Complete(who, MapRun, originalIndex) is not { } revealed) yield break;
         EndgameLog?.Invoke($"map objective done: node {open?.Node} completed, revealed {string.Join(", ", revealed)}");
         if (Poe2Endgame.StateOf(who) is { } state) OnAtlas?.Invoke(Poe2Endgame.Save(state));
         yield return Say(_objective == MapObjective.MapBoss ? "Map Boss Defeated: the map is complete." : "All Rare Monsters Defeated: the map is complete.");

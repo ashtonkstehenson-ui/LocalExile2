@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using GameServer.Core.Accounts;
+using GameServer.Core.Protocol.Instance;
+using static GameServer.Core.Protocol.Instance.InstanceSessionPoe2;
 
 namespace GameServer.Core.World;
 
@@ -70,6 +72,9 @@ public static class Poe2Endgame
         int PortalsLeft = Portals, bool Completed = false)
     {
         public Poe2MapEncounter? Encounter { get; init; }
+
+        // One set per activation, retained across portal reservations and visits. Only access it under state.Gate.
+        internal (MapObjective Kind, HashSet<int> Targets)? Objective { get; init; }
     }
 
     static readonly ConcurrentDictionary<string, OpenMap> Open = new(StringComparer.OrdinalIgnoreCase);
@@ -105,8 +110,9 @@ public static class Poe2Endgame
         if (prepare is not null)
         {
             if (prepare(map) is not { } encounter) return (null, "the map could not be generated");
-            if (encounter.Failure(n.Area) is { } why) return (null, why);
-            map = map with { Encounter = encounter };
+            var objective = Poe2MapEncounter.ObjectiveFor(n.Area, encounter.Monsters);
+            if (encounter.Failure(objective.Targets) is { } why) return (null, why);
+            map = map with { Encounter = encounter, Objective = objective };
         }
         lock (state.Gate)
         {
@@ -151,15 +157,39 @@ public static class Poe2Endgame
         }
     }
 
-    /// <summary>The character's open map's objective is done: its node is completed on the Atlas. Returns the nodes it
-    /// reveals (empty when none), or null when no open map or it was completed already.</summary>
-    public static IReadOnlyList<int>? Complete(string character, Poe2Waystones.MapRun expected)
+    /// <summary>Read the objective of the original roll, even when only a subset survived to this visit.</summary>
+    internal static (MapObjective Kind, int Remaining) ObjectiveOf(string character, Poe2Waystones.MapRun expected,
+        IReadOnlyList<Poe2Monster> monsters)
+    {
+        if (!States.TryGetValue(character, out var state)) return default;
+        lock (state.Gate)
+        {
+            if (!Open.TryGetValue(character, out var map) || !ReferenceEquals(expected, map.Run)) return default;
+            if (map.Objective is not { } objective)
+            {
+                // Standalone runs without a preparation callback supply the full roll on their first entry.
+                objective = Poe2MapEncounter.ObjectiveFor(map.Area, monsters);
+                Open[character] = map with { Objective = objective };
+            }
+            return (objective.Kind, objective.Targets.Count);
+        }
+    }
+
+    /// <summary>Credit one original monster index and complete the node on the last distinct target. Only runs
+    /// without an objective can be completed directly. Returns the nodes revealed, or null absent a new completion.</summary>
+    public static IReadOnlyList<int>? Complete(string character, Poe2Waystones.MapRun expected, int? killedMonster = null)
     {
         if (!States.TryGetValue(character, out var state)) return null;
         lock (state.Gate)
         {
             if (!Open.TryGetValue(character, out var map) || !ReferenceEquals(expected, map.Run) || map.Completed)
                 return null;
+            if (map.Objective is { } objective)
+            {
+                if (killedMonster is not int index || !objective.Targets.Remove(index) || objective.Targets.Count != 0)
+                    return null;
+            }
+            else if (killedMonster is not null) return null;
             var revealed = state.Complete(map.Node);
             Open[character] = map with { Completed = true };
             return revealed;

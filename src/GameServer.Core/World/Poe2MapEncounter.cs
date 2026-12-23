@@ -24,12 +24,11 @@ public record Poe2MapEncounter(byte[] Cells, int Width, int Height, (int X, int 
     }
 
     /// <summary>Check every required target against the entry's connected walk grid before charging for the run.</summary>
-    internal string? Failure(string area)
+    internal string? Failure(IReadOnlySet<int> targets)
     {
         if (Width <= 0 || Height <= 0 || (long)Width * Height != Cells.Length) return "no usable map layout";
         var walkable = Walkable(Cells, Width, Height);
         if (!walkable(Spawn.X, Spawn.Y)) return "no walkable map entrance";
-        var (_, targets) = ObjectiveFor(area, Monsters);
         if (targets.Count == 0) return "no map boss or rare monster was placed";
 
         // The movement search covers a small local window. Check connectivity once across the entire map instead.
