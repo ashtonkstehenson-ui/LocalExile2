@@ -96,10 +96,16 @@ public static class Poe2EndgameData
         }
 
         var tiers = new Dictionary<int, int>();
-        if (mapTiers is not null)
+        if (mapTiers is { Length: >= 12 })
         {
             var t = new RawDat(mapTiers);
-            for (int r = 0; r < t.Count; r++) tiers[t.I32(r, 0)] = t.I32(r, 4);
+            // Only keep tiers supported by MapRun and levels usable by the encounter. A bad duplicate must not
+            // overwrite a working row. Missing rows still use Tiers.LevelOf's default for that tier.
+            for (int r = 0; t.RowSize >= 8 && r < t.Count; r++)
+            {
+                int tier = t.I32(r, 0), level = t.I32(r, 4);
+                if (tier is >= 1 and <= 16 && level is >= 1 and <= 100) tiers[tier] = level;
+            }
         }
 
         var maps = weights.Where(kv => kv.Key != hub && areas.Any(a => a.Id == kv.Key))

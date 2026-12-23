@@ -59,6 +59,8 @@ public static class Poe2Atlas
     {
         var random = new Random(unchecked((int)seed));
         var cells = new List<(int Q, int R)> { (0, 0) };
+        // A missing or empty selection table cannot supply any ring. Never offer copies of the hub as map runs.
+        if (!rules.Maps.Any(m => m.Area != rules.Hub && m.Weights.Values.Any(w => w > 0))) rings = 0;
         for (int ring = 1; ring <= rings; ring++)
         {
             // Walk the ring: start ring steps in direction 4, then ring steps in each direction.
