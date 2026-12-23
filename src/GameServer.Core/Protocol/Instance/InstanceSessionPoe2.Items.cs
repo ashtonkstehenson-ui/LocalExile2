@@ -19,9 +19,9 @@ public sealed partial class InstanceSessionPoe2
     /// <summary>The main inventory, the cursor, the flasks and the equipment as the character record keeps them.</summary>
     public IReadOnlyList<SavedItem> SavedItems { get { lock (_lock) return SaveItems(); } }
 
-    private IReadOnlyList<SavedItem> SaveItems() =>
+    private IReadOnlyList<SavedItem> SaveItems(IEnumerable<Poe2Inventory.Entry>? main = null) =>
     [
-        .. _mainInventory.Items.Select(e => Saved(_mainInventory.InventoryId, e)),
+        .. (main ?? _mainInventory.Items).Select(e => Saved(_mainInventory.InventoryId, e)),
         .. _cursor.Items.Select(e => Saved(_cursor.InventoryId, e)),
         .. _flasks.Items.Select(e => Saved(_flasks.InventoryId, e)),
         .. SaveEquipment(),
