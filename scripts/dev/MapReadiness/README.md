@@ -49,6 +49,6 @@ Run each row in a fresh process from the scratch directory. The run counter affe
 | `1 2 1234567890` | 17/18 | 18/18 | 108 | 18 |
 | `3 4 5 6 7 8` | 26/36 | 30/36 | 180 | 30 |
 
-The second process correctly exited with code 2. Two Domicile nodes, one Sun Temple and one Pit had an objective on a separate walkable component. The generated exits provided no verified path between them. One Snowfall layout repeatedly failed generation. One Water Temple node had no indexed packs or eligible target. The server refused all six before charging a waystone.
+The second process correctly exited with code 2. Two Domicile nodes, one Sun Temple and one Pit had an objective on a separate walkable component. The generated exits provided no verified path between them. One Snowfall node repeatedly failed generation. One Water Temple node had no indexed packs or eligible target. The server refused all six during preparation. Separate inventory tests cover waystone charges.
 
 The combined branch also checks that failed inventory acknowledgements preserve the previous run, and that overlapping visits can defeat different targets without losing progress. See `Only_an_acknowledged_waystone_debit_can_publish_a_replacement`, `Overlapping_visits_share_their_kills_by_original_monster_index` and `Concurrent_kills_of_the_same_final_target_save_the_atlas_once` in [EndgamePoe2Tests](../../../tests/GameServer.Core.Tests/EndgamePoe2Tests.cs).
