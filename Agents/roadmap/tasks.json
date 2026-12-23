@@ -863,8 +863,8 @@
     "test": "InstanceGemsPoe2Tests",
     "suite": "Core",
     "needs": [],
-    "done": false,
-    "proof": ""
+    "done": true,
+    "proof": "PoE2 1.0 · InstanceGemsPoe2Tests.An_upgrade_needs_the_exact_base_level_even_when_a_sword_raises_the_effective_level passed. The missing tier spent nothing. The valid tier saved level 3 with its support and applied level 5 while equipped."
   },
   {
     "id": "SKILL-05",

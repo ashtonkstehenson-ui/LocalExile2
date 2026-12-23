@@ -247,6 +247,61 @@ public class InstanceGemsPoe2Tests
         Assert.Equal([Poe2Gems.Encode(589, 1, 0)], session.Gems);
     }
 
+    [Fact]
+    public void An_upgrade_needs_the_exact_base_level_even_when_a_sword_raises_the_effective_level()
+    {
+        var gem = RollingSlam with
+        {
+            Weapons = [8],
+            Levels = [RollingSlam.Levels[0], new(3, 6115, [7799]), new(5, 6117, [7801])]
+        };
+        var support = new Poe2Gems.Gem("Support", 4100, "Support", 103, 4, 4, 1, Poe2Gems.SupportKind, 1, 0, 0, 0,
+            new(4, "Support", 4, null, null), [new(1, 19917, [25133])]);
+        var missing = UncutOne with { Tier = 2 };
+        var valid = UncutOne with { Tier = 3, Hash = 104, Id = "Tier3", Row = 4903 };
+        var table = new Poe2Gems([gem, support], [missing, valid]);
+        var sword = new Poe2Items.ItemType("Sword", 2019, "Sword", 105, 2, 4, 1, 1,
+            ["Base", "LocalStats", "Mods", "Wieldable", "Weapon"], ItemClass: 15, Wieldable: 8,
+            Weapon: new(6, 10, 690, 13, 500), Attack: new(400, 400), ClassName: "Two Hand Sword");
+        var mods = new Poe2ModTable([new("Levels", 41, "Levels", "prefix", 1, 1, [],
+            [new("sword_skill_gem_level_+", 2, 2)], [])]);
+        var types = new[] { sword, GemType, UncutType, UncutType with { Id = valid.Id, Hash = valid.Hash, Row = valid.Row } };
+        int linked = Poe2Gems.EncodeSupport(support.Row, 1, 0, 0);
+        int[] original = [Poe2Gems.Encode(gem.Row, 1, 0), linked];
+        var saves = new List<IReadOnlyCollection<int>>();
+        var inventorySaves = new List<IReadOnlyList<SavedItem>>();
+        var session = new InstanceSessionPoe2(new PlayerObjectPoe2(200, 200, 58, Skills: InstanceGemsPoe2.Skills(table, original)),
+            itemTypes: types.ToDictionary(t => t.Id), mods: mods, gemTable: table, gems: original,
+            items: [new(3, 0, 0, sword.Hash, 1, Rarity: (byte)ItemRarity.Magic, Mods: [new(41, [2])]),
+                new(MainInventory, 0, 0, missing.Hash, 1), new(MainInventory, 1, 0, valid.Hash, 1)],
+            onGems: saves.Add, onItems: inventorySaves.Add);
+        session.Handle(AreaGenerated, 0);
+        uint ActiveRow() => session.PlayerSkills.Single(s => s.Id == InstanceGemsPoe2.FirstGemSkillId).EffectsPerLevelRow;
+        var slot = Assert.Single(session.SkillSlots);
+        var bag = session.MainInventory.ToArray();
+        byte[] Upgrade(uint hash) => Convert.FromHexString(
+            $"006000{MainInventory:X8}{bag.Single(e => e.Item.TypeHash == hash).Id:X8}{SkillSlots:X8}{slot.Id:X8}FF");
+
+        Assert.Equal(6115u, ActiveRow());
+        Assert.Empty(session.Handle(Upgrade(missing.Hash), 1));
+        Assert.Equal(bag, session.MainInventory);
+        Assert.Equal(slot, Assert.Single(session.SkillSlots));
+        Assert.Equal(original, session.Gems);
+        Assert.Empty(saves);
+        Assert.Empty(inventorySaves);
+        Assert.Equal(6115u, ActiveRow());
+
+        Assert.NotEmpty(session.Handle(Upgrade(valid.Hash), 2));
+        Assert.Equal(missing.Hash, Assert.Single(session.MainInventory).Item.TypeHash);
+        Assert.Single(inventorySaves);
+        Assert.Equal([Poe2Gems.Encode(gem.Row, 3, 0), linked], Assert.Single(saves));
+        Assert.Equal(session.Gems, saves.Single());
+        var upgraded = Assert.Single(session.SkillSlots).Item;
+        Assert.Equal(gem.ItemExperience(3), upgraded.GemExperience);
+        Assert.Equal(support.Hash, upgraded.Sockets![0].Gem!.TypeHash);
+        Assert.Equal(6117u, ActiveRow());
+    }
+
     // The gem item's SkillGem i32 is experience for a skill gem (the client derives the level), the level for a support.
     [Fact]
     public void A_gem_item_carries_its_levels_experience_and_a_support_its_level()

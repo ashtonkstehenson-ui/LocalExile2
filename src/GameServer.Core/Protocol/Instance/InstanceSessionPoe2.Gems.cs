@@ -174,8 +174,9 @@ public sealed partial class InstanceSessionPoe2
         if (uncut.Kind != Poe2Gems.SkillKind || _skillSlots.Find(gemItemId) is not { } target
             || !_gems.TryGetValue(target.X, out var socketed)) return [];
         byte slot = target.X;
-        int level = Math.Max(1, uncut.Tier);
-        if (level <= socketed.Level) return [];
+        int level = uncut.Tier;
+        // At() can fall back for a temporary equipment bonus. An upgrade must save a real base level.
+        if (level <= socketed.Level || !socketed.Gem.Levels.Any(row => row.GemLevel == level)) return [];
         var messages = new List<byte[]>();
         if (from.Take(uncutEntry.Id, 1) is not { } taken) return [];
         messages.Add(taken);

@@ -200,6 +200,10 @@ Movement, dodge and the equipped weapon's attacks remain available. After Miller
 Renly offers one level 1 SkillGemUncutQuest1. Cutting it grants the chosen skill.
 Characters.StartSkillGem and the uncut test grant apply only outside campaign mode.
 Existing saved gems have no provenance and are preserved.
+
+Upgrading a socketed skill requires a row for the exact base level of the uncut gem.
+If that row is missing, both gems and the linked supports stay in place. Equipment
+bonuses affect the active skill while the saved gem keeps its base level.
 The campaign exit and town portal require MillerDefeated with bosses enabled. Rejoining
 before the kill returns to the Riverbank. Characters with camp progress retain camp entry.
 Riverbank entry grants SamuelDyingWords for TheMiller stage 6 until the opening cinematic
