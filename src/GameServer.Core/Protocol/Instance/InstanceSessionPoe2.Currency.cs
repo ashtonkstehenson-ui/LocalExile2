@@ -57,7 +57,7 @@ public sealed partial class InstanceSessionPoe2
     {
         if (CraftingInventoryOf(use.InventoryId) is not { } from || from.Find(use.ItemId) is not { } orb) return [];
         if (CraftingInventoryOf(use.TargetInventoryId) is not { } into || into.Find(use.TargetId) is not { } target) return [];
-        if (ReferenceEquals(orb, target)) return [];
+        if (ReferenceEquals(orb, target) || target.Item.DeferredCraft is not null) return [];
         if (_itemTypesByHash.GetValueOrDefault(orb.Item.TypeHash) is not { } orbType
             || _itemTypesByHash.GetValueOrDefault(target.Item.TypeHash) is not { } targetType) return [];
         var omens = ActiveOmenEntries().ToList();
@@ -118,6 +118,9 @@ public sealed partial class InstanceSessionPoe2
     /// runes and old saves. Jewels can carry mods, so keep the whole nested item too.</summary>
     private SavedCraft? SavedCraftOf(Item item)
     {
+        // No socket edits or crafting are allowed until every nested item can be loaded.
+        // Save the original records once, including legacy hashes and empty slots.
+        if (item.DeferredCraft is { } original) return original;
         var enchants = item.Mods.Where(m => m.Section == ModSection.Enchant).Select(m => new SavedMod(m.Hash, [.. m.Values])).ToList();
         var sockets = item.Components.Contains("Mods") && item.Components.Contains("Sockets") && item.Sockets.Count > 0
             ? item.Sockets.Select(s => s.Gem?.TypeHash ?? 0u).ToList() : null;
@@ -140,9 +143,10 @@ public sealed partial class InstanceSessionPoe2
     private ItemSocket RestoredSocket(SavedCraft craft, int index, uint hash, SocketColour colour)
     {
         if (hash == 0 || !_itemTypesByHash.TryGetValue(hash, out var type)) return new(colour);
-        if (Poe2Items.IsJewel(type) && craft.Jewels?.GetValueOrDefault(index) is { } jewel && jewel.TypeHash == hash)
+        if (craft.Jewels?.GetValueOrDefault(index) is { } jewel && jewel.TypeHash == hash)
         {
-            var state = jewel.Craft is { } saved ? saved with { Sockets = null, Jewels = null } : null;
+            if (!Poe2Items.IsJewel(type) || IsUnresolvedUnique(jewel)) return new(colour);
+            var state = jewel.Craft is { } saved ? saved with { Sockets = null, Jewels = null, InherentSupports = null } : null;
             return new(colour, Restored(type, jewel with { Stack = 1, Craft = state }));
         }
         return new(colour, Poe2Items.Create(type));
@@ -154,16 +158,26 @@ public sealed partial class InstanceSessionPoe2
         var enchants = (craft.Enchants ?? []).Select(m => new ItemMod(ModSection.Enchant, m.Hash, [.. m.Values])).Where(_modTable.Fits);
         var colour = _itemTypesByHash.TryGetValue(item.TypeHash, out var host) && Poe2Items.IsBejewelled(host)
             ? Poe2Items.JewelSocketColour : Poe2Crafting.AugmentSocketColour;
-        var sockets = (craft.Sockets ?? []).Select((hash, i) => RestoredSocket(craft, i, hash, colour)).ToList();
+        var sockets = new List<ItemSocket>();
+        bool unresolved = false;
+        foreach (uint hash in craft.Sockets ?? [])
+        {
+            var slot = RestoredSocket(craft, sockets.Count, hash, colour);
+            if (hash != 0 && slot.Gem is null) unresolved = true;
+            sockets.Add(slot);
+        }
+        int loadedSupports = 0;
         if (item.InherentSkill is { } skill && craft.InherentSupports is { Count: > 0 } supports)
         {
             var slots = skill.Sockets.ToArray();
             foreach (var (index, saved) in supports)
             {
                 if ((uint)index >= slots.Length || !_itemTypesByHash.TryGetValue(saved.TypeHash, out var type)
-                    || !type.Components.Contains("SkillGem") || _gemTable.FindHash(saved.TypeHash)?.Kind != Poe2Gems.SupportKind) continue;
+                    || !type.Components.Contains("SkillGem") || _gemTable.FindHash(saved.TypeHash)?.Kind != Poe2Gems.SupportKind
+                    || IsUnresolvedUnique(saved)) continue;
                 var nested = Restored(type, saved with { Stack = 1, Craft = null });
                 slots[index] = slots[index] with { Gem = nested with { Quality = saved.Craft?.Quality ?? 0, Corrupted = saved.Craft?.Corrupted ?? false } };
+                loadedSupports++;
             }
             item = item with { InherentSkill = skill with { Sockets = slots } };
         }
@@ -173,6 +187,7 @@ public sealed partial class InstanceSessionPoe2
             Quality = Math.Min(craft.Quality, (byte)Poe2Crafting.MaximumQuality), Corrupted = craft.Corrupted, Mirrored = craft.Mirrored,
             FracturedCount = (byte)Math.Min(craft.Fractured, explicits), Mods = [.. item.Mods, .. enchants],
             Sockets = sockets.Count > 0 ? sockets : item.Sockets,
+            DeferredCraft = unresolved || loadedSupports < (craft.InherentSupports?.Count ?? 0) ? craft : null,
             DefenceBaseRoll = item.Components.Contains("Armour") ? Math.Min(craft.DefenceRoll, Item.MaximumDefenceBaseRoll) : (byte)0,
         };
     }

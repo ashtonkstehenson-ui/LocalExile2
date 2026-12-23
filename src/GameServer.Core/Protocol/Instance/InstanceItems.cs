@@ -49,6 +49,10 @@ public sealed record Item(uint TypeHash, IReadOnlyList<string> Components, ushor
     public ushort StackSize { get; init; } = 1;
     public IReadOnlyList<ItemSocket> Sockets { get; init; } = [];
 
+    // A socket could not be resolved. Keep the original craft on the host across inventory
+    // moves and id changes. Only resolved gems appear in Sockets, stats and the wire payload.
+    internal Accounts.SavedCraft? DeferredCraft { get; init; }
+
     /// <summary>Link groups: the number of sockets in each, in socket order (null: every socket alone).</summary>
     public IReadOnlyList<byte>? Links { get; init; }
     public int GemExperience { get; init; }

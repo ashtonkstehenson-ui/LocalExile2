@@ -276,6 +276,22 @@ public class ItemSafetyPoe2Tests : IDisposable
     }
 
     [Fact]
+    public void A_host_with_an_unresolved_socket_cannot_be_offered_or_quick_sold()
+    {
+        var wand = new SavedItem(Main, 0, 0, Wand.Hash, 1, Craft: new(Sockets: [0xdead]));
+        var session = Selling([wand]);
+        var id = Assert.Single(session.MainInventory).Id;
+        Assert.Empty(session.Handle(Offer(id), 3));
+        Assert.Empty(session.SaleOffer);
+        Assert.NotEmpty(session.Handle(Pick(Main, id), 4));
+        Assert.Empty(session.Handle(Convert.FromHexString("00AE00"), 5));
+        Assert.Equal(Wand.Hash, session.Held!.Item.TypeHash);
+        Assert.Equal(wand.Craft, Assert.Single(session.SavedItems).Craft);
+        Assert.Empty(session.Buyback);
+        Assert.Equal(85u, session.Gold);
+    }
+
+    [Fact]
     public void A_normal_flask_dragged_to_disenchant_is_still_held_after_accept()
     {
         var session = AtUna(Flask, 22);

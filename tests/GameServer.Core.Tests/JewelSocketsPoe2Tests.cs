@@ -24,15 +24,17 @@ public class JewelSocketsPoe2Tests
     static readonly Poe2ModTable Mods = new([new("Life", 101, "Life", Poe2ModTable.Prefix, 1, 1, ["Life"],
         [new("base_maximum_life", 10, 20)], [("jewel", 1)], Domain: Poe2ModTable.JewelDomain)]);
 
-    static InstanceSessionPoe2 Enter(IEnumerable<SavedItem> items, Action<IReadOnlyList<SavedItem>>? save = null)
+    static InstanceSessionPoe2 Enter(IEnumerable<SavedItem> items, Action<IReadOnlyList<SavedItem>>? save = null,
+        IReadOnlyDictionary<string, Poe2Items.ItemType>? types = null)
     {
         var session = new InstanceSessionPoe2(new PlayerObjectPoe2(GridX: 200, GridY: 200, Life: 58, Mana: 48),
-            itemTypes: Types, mods: Mods, items: items, onItems: save);
+            itemTypes: types ?? Types, mods: Mods, items: items, onItems: save);
         session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
         return session;
     }
 
     static byte[] Pick(uint inventory, uint id) => Convert.FromHexString($"002A00{inventory:X8}{id:X8}000000");
+    static byte[] Place(uint inventory, uint x = 0) => Convert.FromHexString($"002C00{inventory:X8}{x:X8}00000000000000");
     static byte[] Put(uint inventory, uint id, uint socket) => Convert.FromHexString(GameServer.Core.Protocol.Poe2Build.Is100 ? $"003900{inventory:X8}{id:X8}{socket:X8}FF0000" : $"003800{inventory:X8}{id:X8}{socket:X8}00FF0000");
     static byte[] Take(uint inventory, uint id, uint socket) => Convert.FromHexString(GameServer.Core.Protocol.Poe2Build.Is100 ? $"003800{inventory:X8}{id:X8}{socket:X8}00FF0000" : $"003900{inventory:X8}{id:X8}{socket:X8}FF0000");
 
@@ -76,6 +78,97 @@ public class JewelSocketsPoe2Tests
         Assert.Equal(original.Wire(), next.Held!.Item.Wire());
         Assert.All(next.Weapon1.Single().Item.Sockets, s => Assert.Null(s.Gem));
         Assert.Null(next.SavedItems.Single(i => i.InventoryId == Hand).Craft!.Jewels);
+    }
+
+    [Fact]
+    public void A_missing_jewel_is_inactive_and_survives_an_unrelated_save_and_a_host_move()
+    {
+        var jewel = new SavedItem(0, 0, 0, Ruby.Hash, 1, ItemLevel: 75, Rarity: 2, RequiredLevel: 44,
+            Mods: [new(101, [16])], Name: [9, 12], Craft: new(Quality: 11, Corrupted: true));
+        var sword = new SavedItem(Hand, 0, 0, Blade.Hash, 1,
+            Craft: new(Sockets: [0, Ruby.Hash], Jewels: new Dictionary<int, SavedItem> { [1] = jewel }));
+        var replacement = Ruby with { Id = "OtherJewel", Hash = 7654321 };
+        var partial = new Dictionary<string, Poe2Items.ItemType>(Types) { [replacement.Id] = replacement };
+        partial.Remove(Ruby.Id);
+        var saves = new List<IReadOnlyList<SavedItem>>();
+        var first = Enter([sword, new(Main, 0, 0, replacement.Hash, 1)], saves.Add, partial);
+        var equipped = Assert.Single(first.Weapon1);
+        Assert.All(equipped.Item.Sockets, slot => Assert.Null(slot.Gem));
+        Assert.Equal(0, first.CombatStats(0).GetValueOrDefault("base_maximum_life"));
+        Assert.NotEmpty(first.Handle(Pick(Main, first.MainInventory.Single().Id), 0));
+        Assert.Equal(JsonSerializer.Serialize(sword.Craft),
+            JsonSerializer.Serialize(Assert.Single(saves).Single(i => i.InventoryId == Hand).Craft));
+        Assert.Empty(first.Handle(Put(Hand, equipped.Id, 1), 0));
+        Assert.Equal(replacement.Hash, first.Held!.Item.TypeHash);
+        Assert.Single(saves);
+
+        // A new inventory id and cell must not disconnect the saved socket from its host.
+        Assert.NotEmpty(first.Handle(Place(Main), 0));
+        Assert.NotEmpty(first.Handle(Pick(Hand, equipped.Id), 0));
+        Assert.Empty(first.Handle(Convert.FromHexString("002B00"), 0));
+        Assert.Empty(first.Handle([0, 0x17, 0, Poe2ClientMessages.DestroyCursorItemCommand, 0, 0], 0));
+        Assert.NotEmpty(first.Handle(Place(Main, 2), 0));
+        var moved = Assert.Single(saves[^1], i => i.TypeHash == Blade.Hash);
+        Assert.Equal((Main, (byte)2), (moved.InventoryId, moved.X));
+        var complete = new Dictionary<string, Poe2Items.ItemType>(partial) { [Ruby.Id] = Ruby };
+        var next = Enter(JsonSerializer.Deserialize<SavedItem[]>(JsonSerializer.Serialize(saves[^1]))!, types: complete);
+        var recovered = Assert.Single(next.MainInventory, e => e.Item.TypeHash == Blade.Hash);
+        Assert.Null(recovered.Item.Sockets[0].Gem);
+        var ruby = Assert.IsType<Item>(recovered.Item.Sockets[1].Gem);
+        Assert.Equal((Ruby.Hash, (byte)75, 44, (byte)11, true), (ruby.TypeHash, ruby.ItemLevel, ruby.RequiredLevel, ruby.Quality, ruby.Corrupted));
+        Assert.Equal([9u, 12u], ruby.NameWords);
+        Assert.Equal([16], Assert.Single(ruby.Mods).Values);
+        Assert.NotEmpty(next.Handle(Pick(Main, recovered.Id), 0));
+        Assert.NotEmpty(next.Handle(Place(Hand), 0));
+        Assert.Equal(16, next.CombatStats(0).GetValueOrDefault("base_maximum_life"));
+        Assert.NotEmpty(next.Handle(Take(Hand, next.Weapon1.Single().Id, 1), 0));
+        Assert.Equal(ruby, next.Held!.Item);
+        Assert.Single(next.SavedItems, i => i.TypeHash == Ruby.Hash);
+        Assert.Null(next.SavedItems.Single(i => i.TypeHash == Blade.Hash).Craft!.Jewels);
+    }
+
+    [Fact]
+    public void A_listed_host_with_one_unresolved_jewel_waits_in_the_stash_without_losing_either_jewel()
+    {
+        const uint tab = 0x804, missing = 666666;
+        var valid = new SavedItem(0, 0, 0, Ruby.Hash, 1, Rarity: 1, Mods: [new(101, [12])]);
+        var other = valid with { TypeHash = missing, Mods = [new(101, [19])] };
+        var listed = new SavedItem(tab, 0, 0, Blade.Hash, 1, Note: "~b/o 3 wisdom",
+            Craft: new(Sockets: [Ruby.Hash, missing], Jewels: new Dictionary<int, SavedItem> { [0] = valid, [1] = other }));
+        var wisdom = new Poe2Items.ItemType("Metadata/Items/Currency/CurrencyIdentification", 1, "Wisdom", 100, 1, 1, 1, 1, ["Base", "Stack"], 40);
+        var types = new Dictionary<string, Poe2Items.ItemType>(Types) { [wisdom.Id] = wisdom };
+        var session = new InstanceSessionPoe2(new PlayerObjectPoe2(200, 200, 58), itemTypes: types, mods: Mods,
+            stash: [listed], stashTabs: [new(InstanceStashPoe2.TradeStash, "M")],
+            stashLayouts: new([new(2, "TradeStash", 12, 12)], [], new Dictionary<byte, IReadOnlyList<Poe2StashLayouts.Slot>>()));
+        session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
+        session.Tick(0);
+        Assert.Empty(session.MerchantLedger.Sales);
+        var host = Assert.Single(session.StashTab(4));
+        Assert.Equal(Ruby.Hash, host.Item.Sockets[0].Gem!.TypeHash);
+        Assert.Null(host.Item.Sockets[1].Gem);
+        Assert.NotEmpty(session.Handle(Pick(tab, host.Id), 1));
+        Assert.NotEmpty(session.Handle(Place(Hand), 1));
+        Assert.Empty(session.SavedStash);
+        Assert.Equal(12, session.CombatStats(1).GetValueOrDefault("base_maximum_life"));
+        Assert.Empty(session.Handle(Take(Hand, session.Weapon1.Single().Id, 0), 1));
+        types["OtherJewel"] = Ruby with { Id = "OtherJewel", Hash = missing };
+        var next = Enter(session.SavedItems, types: types);
+        Assert.Equal(31, next.CombatStats(0).GetValueOrDefault("base_maximum_life"));
+        Assert.Equal([Ruby.Hash, missing], next.Weapon1.Single().Item.Sockets.Select(s => s.Gem!.TypeHash));
+    }
+
+    [Fact]
+    public void An_unknown_legacy_socket_hash_cannot_be_overwritten_with_a_rune()
+    {
+        var missing = Rune with { Id = "OtherRune", Hash = 9876543 };
+        var first = Enter([new(Hand, 0, 0, Sword.Hash, 1, Craft: new(Sockets: [missing.Hash, 0])), new(Main, 0, 0, Rune.Hash, 2)]);
+        first.CraftingData = Poe2CraftingData.Empty;
+        Assert.Empty(first.Handle(Convert.FromHexString($"008F00{Main:X8}{first.MainInventory.Single().Id:X8}{Hand:X8}{first.Weapon1.Single().Id:X8}"), 0));
+        Assert.Equal(2, first.MainInventory.Single().Item.StackSize);
+        var next = Enter(first.SavedItems, types: new Dictionary<string, Poe2Items.ItemType>(Types) { [missing.Id] = missing });
+        var slots = next.Weapon1.Single().Item.Sockets;
+        Assert.Equal(missing.Hash, slots[0].Gem!.TypeHash);
+        Assert.Null(slots[1].Gem);
     }
 
     [Fact]

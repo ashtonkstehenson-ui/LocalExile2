@@ -166,6 +166,53 @@ public class ReflectionPoe2Tests : IDisposable
         Assert.Equal(ruby, next.Weapon1.Single().Item.Sockets[0].Gem!.TypeHash);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_inherent_support_returns_once_after_its_type_or_gem_row_is_restored(bool missingType)
+    {
+        var support = new Poe2Gems.Gem("Support", 4100, "Support", 7654321, 3200, 3000, 1, Poe2Gems.SupportKind, 1, 0, 0, 0,
+            new(1000, "Support", 42, null, null), [new(1, 500, [501]), new(2, 502, [503])]);
+        var spare = support with { Id = "Spare", Row = 4101, Hash = 7654322 };
+        static Poe2Items.ItemType Type(Poe2Gems.Gem gem) =>
+            new(gem.Id, gem.Row, gem.Name, gem.Hash, 1, 1, 1, 9450, ["Base", "SkillGem", "Quality"]);
+        var saves = new List<IReadOnlyList<SavedItem>>();
+        InstanceSessionPoe2 Load(IEnumerable<SavedItem> items, bool complete)
+        {
+            var types = new Dictionary<string, Poe2Items.ItemType> { [Blade.Id] = Blade, [spare.Id] = Type(spare) };
+            if (complete || !missingType) types[support.Id] = Type(support);
+            var gems = new List<Poe2Gems.Gem> { Reflection, spare };
+            if (complete || missingType) gems.Add(support);
+            var session = new InstanceSessionPoe2(new PlayerObjectPoe2(200, 200, 58, Mana: 40, ClassRow: 1),
+                itemTypes: types, items: items, gemTable: new(gems, []), onItems: saves.Add);
+            session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
+            return session;
+        }
+        static byte[] Click(bool place, uint id) => Convert.FromHexString(place == Poe2Build.Is100
+            ? $"00390000000003{id:X8}00000003007F7F" : $"00380000000003{id:X8}0000000300007F7F");
+        var nested = new SavedItem(0, 0, 0, support.Hash, 1, Craft: new(Quality: 14, Corrupted: true), GemExperience: 2);
+        var sword = new SavedItem(3, 0, 0, Blade.Hash, 1, Rarity: 3, Name: [Echo.Word!.Value],
+            Craft: new(InherentSupports: new Dictionary<int, SavedItem> { [3] = nested }));
+        var first = Load([sword, new(1, 0, 0, spare.Hash, 1)], false);
+        var host = Assert.Single(first.Weapon1);
+        Assert.All(host.Item.InherentSkill!.Sockets, slot => Assert.Null(slot.Gem));
+        Assert.Null(first.PlayerSkills.Single(s => s.Id == Grant).Supports);
+        Assert.NotEmpty(first.Handle(Convert.FromHexString("002A000000000100000001000000"), 0));
+        Assert.Empty(first.Handle(Click(true, host.Id), 0));
+        Assert.Equal(spare.Hash, first.Held!.Item.TypeHash);
+        var saved = Assert.Single(saves);
+        Assert.Equal(nested, Assert.Single(saved.Single(i => i.InventoryId == 3).Craft!.InherentSupports!).Value);
+        var next = Load(System.Text.Json.JsonSerializer.Deserialize<SavedItem[]>(System.Text.Json.JsonSerializer.Serialize(saved))!, true);
+        var restored = Assert.Single(next.Weapon1);
+        Assert.Equal(502u, Assert.Single(next.PlayerSkills.Single(s => s.Id == Grant).Supports!).EffectsPerLevelRow);
+        Assert.Equal(support.Hash, Assert.Single(restored.Item.InherentSkill!.Sockets, s => s.Gem != null).Gem!.TypeHash);
+        Assert.NotEmpty(next.Handle(Click(false, restored.Id), 0));
+        var recovered = next.Held!.Item;
+        Assert.Equal((support.Hash, 2, (byte)14, true), (recovered.TypeHash, recovered.GemExperience, recovered.Quality, recovered.Corrupted));
+        Assert.Null(next.SavedItems.Single(i => i.InventoryId == 3).Craft!.InherentSupports);
+        Assert.Single(next.SavedItems, i => i.TypeHash == support.Hash);
+    }
+
     static uint Summon(InstanceSessionPoe2 session)
     {
         var start = session.Handle(Cast, 0);
