@@ -119,6 +119,8 @@ public sealed record ControlRequest
     /// the save once a newer session loaded the character, or (with Stash or GuildStash) any character of the account:
     /// these are whole snapshots, so an older one would undo the newer session's.</summary>
     public ulong Session { get; init; }
+    /// <summary>"set_atlas": the owner from resolve, checked against the current ticket before a retry.</summary>
+    public Guid? AtlasCharacterId { get; init; }
     /// <summary>"set_atlas": the character's endgame Atlas seed and completed nodes (wave 105).</summary>
     public SavedAtlasPoe2? Atlas { get; init; }
 }

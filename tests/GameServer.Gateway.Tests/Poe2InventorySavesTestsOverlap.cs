@@ -62,10 +62,10 @@ public sealed class Poe2InventorySavesTestsOverlap : IDisposable
     }
 
     // Through the control protocol's JSON, as between the two servers.
-    ControlResponse Ask(ControlRequest request) => Copy(_directory.Handle(Copy(request)));
+    internal ControlResponse Ask(ControlRequest request) => Copy(_directory.Handle(Copy(request)));
     static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, InstanceControl.Json), InstanceControl.Json)!;
 
-    async Task<uint> Login(string account, uint character)
+    internal async Task<uint> Login(string account, uint character)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

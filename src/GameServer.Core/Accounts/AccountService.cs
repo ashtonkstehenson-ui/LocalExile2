@@ -371,15 +371,20 @@ public sealed class AccountService(IAccountStore store, TimeProvider? clock = nu
         }
     }
 
-    /// <summary>Replaces a PoE2 character's endgame Atlas progress, found by name (wave 105): its layout seed and completed
-    /// nodes (duplicates dropped, in order).</summary>
-    public Result<Character> SetAtlas(string characterName, SavedAtlasPoe2 atlas)
+    /// <summary>Completions only grow. A late or retried write must never undo a newer completion, reset the
+    /// layout or follow a reused character name into another save.</summary>
+    public Result<Character> SetAtlas(string characterName, Guid characterId, SavedAtlasPoe2 atlas)
     {
         lock (_gate)
         {
             var c = store.FindCharacter(characterName);
             if (c is null) return Result<Character>.Fail(AuthError.NotFound);
-            var u = c with { Poe2Atlas = new SavedAtlasPoe2(atlas.Seed, [.. atlas.Completed.Distinct().Order()]) };
+            if (c.Id != characterId || atlas.Seed == 0 || c.Poe2Atlas is { Seed: not 0 } old && old.Seed != atlas.Seed)
+                return Result<Character>.Fail(AuthError.SessionInvalid);
+            var nodes = (c.Poe2Atlas?.Completed ?? []).Union(atlas.Completed).Order().ToArray();
+            if (c.Poe2Atlas is { } known && known.Seed == atlas.Seed && known.Completed.SequenceEqual(nodes))
+                return Result<Character>.Success(c);
+            var u = c with { Poe2Atlas = new SavedAtlasPoe2(atlas.Seed, nodes) };
             store.UpdateCharacter(u);
             return Result<Character>.Success(u);
         }

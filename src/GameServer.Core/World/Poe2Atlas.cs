@@ -118,31 +118,44 @@ public static class Poe2Atlas
         }
 
         readonly SortedSet<int> _completed = [];
+        internal object Gate { get; } = new();
 
         public Layout Layout { get; }
         public uint Seed => Layout.Seed;
-        public IReadOnlyCollection<int> Completed => _completed;
+        public IReadOnlyCollection<int> Completed { get { lock (Gate) return [.. _completed]; } }
 
-        public bool IsCompleted(int id) => _completed.Contains(id);
+        /// <summary>Merge a newer save without discarding any unacknowledged local completions.</summary>
+        public bool Reconcile(uint seed, IEnumerable<int> completed)
+        {
+            if (seed != Seed) return false;
+            lock (Gate)
+                foreach (int id in completed) if (Layout.At(id) is not null) _completed.Add(id);
+            return true;
+        }
 
-        public bool IsRevealed(int id) =>
+        public bool IsCompleted(int id) { lock (Gate) return _completed.Contains(id); }
+        public bool IsRevealed(int id) { lock (Gate) return Visible(id); }
+        bool Visible(int id) =>
             Layout.At(id) is { } n && (_completed.Contains(id) || n.Links.Any(_completed.Contains));
 
         /// <summary>The revealed nodes not yet completed: the ones a waystone can run.</summary>
-        public IReadOnlyList<Node> Runnable => [.. Layout.Nodes.Where(n => !_completed.Contains(n.Id) && IsRevealed(n.Id))];
+        public IReadOnlyList<Node> Runnable { get { lock (Gate) return [.. Layout.Nodes.Where(n => !_completed.Contains(n.Id) && Visible(n.Id))]; } }
 
-        public IReadOnlyList<Node> Revealed => [.. Layout.Nodes.Where(n => IsRevealed(n.Id))];
+        public IReadOnlyList<Node> Revealed { get { lock (Gate) return [.. Layout.Nodes.Where(n => Visible(n.Id))]; } }
 
-        public bool CanRun(int id) => !_completed.Contains(id) && IsRevealed(id);
+        public bool CanRun(int id) { lock (Gate) return !_completed.Contains(id) && Visible(id); }
 
         /// <summary>Completes a node (its map objective done): returns the nodes this reveals, or null when the node
         /// cannot be completed (unknown, hidden or done already).</summary>
         public IReadOnlyList<int>? Complete(int id)
         {
-            if (!CanRun(id)) return null;
-            var before = Layout.Nodes.Where(n => IsRevealed(n.Id)).Select(n => n.Id).ToHashSet();
-            _completed.Add(id);
-            return [.. Layout.Nodes.Where(n => !before.Contains(n.Id) && IsRevealed(n.Id)).Select(n => n.Id)];
+            lock (Gate)
+            {
+                if (!CanRun(id)) return null;
+                var before = Layout.Nodes.Where(n => Visible(n.Id)).Select(n => n.Id).ToHashSet();
+                _completed.Add(id);
+                return [.. Layout.Nodes.Where(n => !before.Contains(n.Id) && Visible(n.Id)).Select(n => n.Id)];
+            }
         }
     }
 

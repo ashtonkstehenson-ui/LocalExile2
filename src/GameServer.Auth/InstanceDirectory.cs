@@ -358,10 +358,13 @@ sealed class InstanceDirectory(InstanceRegistry registry, AccountService? accoun
             {
                 if (accounts is null) return new ControlResponse { Ok = false, Error = "no account store" };
                 if (req.Atlas is not { } atlas) return new ControlResponse { Ok = false, Error = "no atlas" };
-                var r = accounts.SetAtlas(info.Character, atlas);
+                if (info.CharacterId is not Guid owner || req.AtlasCharacterId != owner)
+                    return new ControlResponse { Ok = false, Error = "Atlas owner does not match this ticket" };
+                var r = accounts.SetAtlas(info.Character, owner, atlas);
                 if (!r.Ok) return new ControlResponse { Ok = false, Error = r.Error.ToString() };
-                Console.WriteLine($"[auth] {info.Character}: atlas seed {atlas.Seed}, {atlas.Completed.Count} nodes completed");
-                return new ControlResponse { Ok = true, Character = info.Character, Atlas = r.Value!.Poe2Atlas };
+                var stored = r.Value!.Poe2Atlas!;
+                Console.WriteLine($"[auth] {info.Character}: atlas seed {stored.Seed}, {stored.Completed.Count} nodes completed");
+                return new ControlResponse { Ok = true, Character = info.Character, CharacterId = owner, Atlas = stored };
             }
             case "set_cosmetics":
             {
