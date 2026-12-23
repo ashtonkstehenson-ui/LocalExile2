@@ -25,7 +25,7 @@ public sealed partial class InstanceSessionPoe2
     /// <summary>Whether the endgame's commands and travel work (Game_POE2_ENDGAME=1).</summary>
     public bool EndgameOn { get; init; }
 
-    /// <summary>The character the session plays (its Atlas and open map are kept by name).</summary>
+    /// <summary>The key for the character's Atlas and open map. The Gateway uses the stable character ID.</summary>
     public string? EndgameCharacter { get; init; }
 
     /// <summary>The waystone run of the map this session serves (null outside a map run): its drops get the run's item

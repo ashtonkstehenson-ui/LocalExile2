@@ -1,5 +1,4 @@
 using GameServer.Core.Accounts;
-using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using GameServer.Data.Terrain.Generation;
 
@@ -57,13 +56,5 @@ partial class Program
             || !Poe2Areas.EndgameAreas.Any(a => a.Hash == hash)) return null;
         Console.WriteLine($"[gateway] {remote} {Poe2AreaId(hash)} was not generated: back to {hub.Id}");
         return hub.Hash;
-    }
-
-    // The character's Atlas goes to Auth ("set_atlas") after each completed node.
-    static async Task SavePoe2Atlas(string remote, uint ticket, SavedAtlasPoe2 atlas)
-    {
-        var saved = await InstanceControl.CallAsync(new ControlRequest { Op = "set_atlas", Ticket = ticket, Atlas = atlas });
-        Console.WriteLine(saved.Ok ? $"[gateway] {remote} atlas saved ({atlas.Completed.Count} nodes completed)"
-            : $"[gateway] {remote} atlas not saved: {saved.Error ?? "no answer"}");
     }
 }

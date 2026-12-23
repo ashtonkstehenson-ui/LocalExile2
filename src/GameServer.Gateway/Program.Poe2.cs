@@ -31,6 +31,8 @@ partial class Program
         public IReadOnlyList<SavedItem>? GuildStash { get; init; }
         /// <summary>The character's endgame Atlas (wave 105; null: none saved).</summary>
         public SavedAtlasPoe2? Atlas { get; init; }
+        public Guid? CharacterId { get; init; }
+        public string AtlasKey => CharacterId?.ToString("N") ?? Character;
         /// <summary>Auth's number for this load, sent with every inventory save.</summary>
         public ulong Session { get; init; }
     }
@@ -113,6 +115,7 @@ partial class Program
         string remote = "?";
         string reason = "closed by the client";
         Poe2InventorySaves? inventorySaves = null;
+        Poe2AtlasSaves? atlasSaves = null;
         Task frameLoop = Task.CompletedTask;
         Action? leaveInstance = null;   // wave 107
         using var closed = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -141,6 +144,16 @@ partial class Program
                 Console.WriteLine($"[gateway] {remote} PoE2 opening: ticket=0x{opening.Ticket:x8} address=0x{opening.Address:x8} " +
                     $"digest={Convert.ToHexString(opening.Digest)} time={opening.Time} flag={opening.Flag}");
                 var ticket = await ResolvePoe2Ticket(remote, opening.Ticket);
+                if (Poe2Endgame.Enabled && ticket.CharacterId is Guid owner)
+                {
+                    atlasSaves = new(opening.Ticket, owner, ticket.Character,
+                        (request, token) => InstanceControl.CallAsync(request, ct: token), error =>
+                        {
+                            Console.WriteLine($"[gateway] {remote} {error}, closing the session");
+                            closed.Cancel();
+                        });
+                    if (!await atlasSaves.Reconnect(ticket.Atlas)) { reason = "Atlas save failed"; return; }
+                }
                 inventorySaves = new(opening.Ticket, Poe2InventorySaves.InSession(ticket.Session, (request, token) => InstanceControl.CallAsync(request, ct: token)), error =>
                 {
                     Console.WriteLine($"[gateway] {remote} inventory save failed ({error}), closing the session");
@@ -214,7 +227,7 @@ partial class Program
                 exits = Poe2CaravanExits(remote, opening.Ticket, ticket.Character, area, objects, exits, ticket.QuestFlags);   // wave 90, 99
                 var spawn = Poe2Spawn(remote, opening.Ticket, area, exits, objects, walkable, layout.Points);
                 // Wave 105 (Game_POE2_ENDGAME=1): the character's Atlas, and the waystone run of the map it entered.
-                var mapRun = Poe2EndgameRun(remote, ticket.Character, ticket.Atlas, area, instance);
+                var mapRun = atlasSaves is null ? null : Poe2EndgameRun(remote, ticket.AtlasKey, ticket.Atlas, area, instance);
                 // The tour only waits for the client's capture: no monsters on the way.
                 // Wave 107: with Game_POE2_PROGRESSION_RULES=1 the instance keeps its monsters (the killed ones stay dead).
                 var (monsters, monsterVisit) = tour is null
@@ -301,8 +314,8 @@ partial class Program
                     SendCurrentCheckpoint = Poe2CheckpointCurrent, CheckpointTravel = Poe2CheckpointTravel,   // wave 86
                     LaterActsTravel = Poe2LaterActsOn,   // wave 90: the caravan's stops, the towns' connections
                     // Wave 105: the hub, the waystone runs and the map objectives (Game_POE2_ENDGAME=1).
-                    EndgameOn = Poe2Endgame.Enabled, EndgameCharacter = ticket.Character, MapRun = mapRun,
-                    OnAtlas = atlas => _ = SavePoe2Atlas(remote, opening.Ticket, atlas),
+                    EndgameOn = atlasSaves is not null, EndgameCharacter = ticket.AtlasKey, MapRun = mapRun,
+                    OnAtlas = atlasSaves is null ? null : atlasSaves.Save,
                     SendEquipmentLook = Environment.GetEnvironmentVariable("Game_POE2_EQUIP_LOOK") != "0",
                     SendHandLooks = Environment.GetEnvironmentVariable("Game_POE2_HAND_LOOK") != "0",   // on: works since the component indexes were fixed (live 2026-11-29)
                     // The wave 64 minion skills' minions (Raise Zombie, the skeletons, the hound, Raging Spirits), and
@@ -471,6 +484,7 @@ partial class Program
                         && (session.LeaveAcknowledged || clock.Elapsed.TotalSeconds - since >= Poe2LeaveTimeout.TotalSeconds))
                     {
                         transferred = true;
+                        if (atlasSaves is not null && !await atlasSaves.Drain()) { reason = "Atlas save failed"; break; }
                         bool moved = await inventorySaves.TransferOnceSaved(() =>
                         {
                             // Through a map's portal (wave 105): its own instance, made with the map's seed the first time.
@@ -514,6 +528,7 @@ partial class Program
             closed.Cancel();
             await frameLoop;
             if (inventorySaves is not null && !await inventorySaves.Drain()) reason = "inventory save failed";
+            if (atlasSaves is not null && !await atlasSaves.Drain()) reason = "Atlas save failed";
             leaveInstance?.Invoke();
             Console.WriteLine($"[gateway] DISCONNECT {remote} (PoE2): {reason}");
         }
@@ -533,7 +548,8 @@ partial class Program
                 (byte)Math.Clamp(resolved.WeaponSet, 0, 1), resolved.Stash ?? [], resolved.StashFolders ?? [],
                 resolved.ShopPoints, resolved.Microtransactions ?? [], resolved.Cosmetics ?? [], resolved.StashTabs ?? [],
                 resolved.MysteryBoxes ?? [], resolved.CharacterSlots, resolved.CharacterSlotBase, resolved.Checkpoints ?? [])
-            { Account = resolved.Account, Guild = resolved.Guild, GuildStash = resolved.GuildStash ?? [], Atlas = resolved.Atlas, Session = resolved.Session };
+            { Account = resolved.Account, Guild = resolved.Guild, GuildStash = resolved.GuildStash ?? [], Atlas = resolved.Atlas,
+                CharacterId = resolved.CharacterId, Session = resolved.Session };
         Console.WriteLine($"[gateway] {remote} ticket 0x{ticket:x8} not resolved ({resolved.Error ?? "unknown area"}); " +
                           "Clearfell Encampment, seed 1, instance 1");
         return new(Poe2FallbackArea, 1, 1, "Exile", CharacterClass.Witch, 1, [], [], []);
