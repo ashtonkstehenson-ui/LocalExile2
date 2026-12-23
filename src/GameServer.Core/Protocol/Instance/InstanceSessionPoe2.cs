@@ -965,6 +965,7 @@ public sealed partial class InstanceSessionPoe2
         if (!_awayFromExits) return null;
         if (near.InAreaTarget is { } inArea) return TakeInAreaTransition(inArea, now);   // wave 86: stairs within the area
         if (CampLocked && near.DestinationHash16 == Poe2Areas.ById("G1_town")!.Hash) return null;
+        if (HubLocked(near.DestinationHash16)) return null;
         (LeavingBy, LeavingTo) = (near, near.DestinationHash16);
         return InstanceProtocolPoe2.ChangeArea(near.DestinationHash16);
     }

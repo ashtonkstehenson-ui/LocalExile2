@@ -40,6 +40,97 @@ public class EndgamePoe2Tests : IDisposable
         (Poe2Endgame.Rules, Poe2Endgame.Enabled, Poe2Endgame.OpenToAll) = (null, false, false);
     }
 
+    [Theory]
+    [InlineData(true, false, null, false)]
+    [InlineData(true, false, "Visited-G1_1", false)]
+    [InlineData(true, false, "DoryaniGoToZigguratEndgameSeen", true)]
+    [InlineData(true, false, "EndGameAvailable", true)]
+    [InlineData(true, false, "EndGameEnabled", true)]
+    [InlineData(true, false, "Visited-G_Endgame_Town", true)]
+    [InlineData(true, true, null, true)]
+    [InlineData(false, false, "EndGameAvailable", false)]
+    [InlineData(false, true, null, false)]
+    public void Walking_to_the_hub_checks_saved_progress_before_requesting_travel(bool enabled, bool openToAll,
+        string? savedFlag, bool allowed)
+    {
+        Poe2Endgame.OpenToAll = openToAll;
+        var exit = new AreaTransitionObjectPoe2(220, 200, Hub.Hash);
+        string[] flags = savedFlag is null ? [] : [savedFlag];
+        var session = Session(Blooming, flags: flags, on: enabled, exits: [exit]);
+        Assert.Empty(session.Tick(0));
+        session.Handle(Convert.FromHexString("00630080B400000000"), 0); // walk east
+        var sent = session.Tick(1.5);
+
+        if (allowed)
+        {
+            Assert.Equal([InstanceProtocolPoe2.ChangeArea(Hub.Hash)], sent);
+            Assert.Same(exit, session.LeavingBy);
+            Assert.Equal(Hub.Hash, session.LeavingTo);
+        }
+        else
+        {
+            Assert.Empty(sent);
+            Assert.Null(session.LeavingBy);
+            Assert.Null(session.LeavingTo);
+            Assert.Empty(session.Tick(2));
+        }
+        Assert.True(session.QuestFlags.SetEquals(flags));
+    }
+
+    [Fact]
+    public void An_ordinary_exit_still_works_with_a_locked_hub()
+    {
+        var exit = new AreaTransitionObjectPoe2(220, 200, Savanna.Hash);
+        var session = Session(Blooming, on: false, exits: [exit]);
+        Assert.Empty(session.Tick(0));
+        session.Handle(Convert.FromHexString("00630080B400000000"), 0);
+        Assert.Equal([InstanceProtocolPoe2.ChangeArea(Savanna.Hash)], session.Tick(1.5));
+        Assert.Same(exit, session.LeavingBy);
+    }
+
+    [Theory]
+    [InlineData(true, true, false, null, false)]
+    [InlineData(true, true, false, "Visited-G_Endgame_Town", true)]
+    [InlineData(true, true, true, null, true)]
+    [InlineData(true, false, false, "EndGameAvailable", false)]
+    [InlineData(false, false, false, "Visited-G_Endgame_Town", false)]
+    public void A_saved_hub_waypoint_does_not_grant_access(bool served, bool enabled, bool openToAll,
+        string? savedFlag, bool allowed)
+    {
+        if (!served)
+        {
+            Poe2Areas.ServeEndgame([]);
+            (Poe2Endgame.Rules, Poe2Endgame.Enabled) = (null, false);
+        }
+        Poe2Endgame.OpenToAll = openToAll;
+        var town = Poe2Areas.ById("G1_town")!;
+        var quests = new Poe2Quests([], [new(Hub.Id, Hub.Hash, Hub.Act, true), new(town.Id, town.Hash, town.Act, true)]);
+        string[] flags = savedFlag is null ? [] : [savedFlag];
+        var session = new InstanceSessionPoe2(new PlayerObjectPoe2(GridX: 200, GridY: 200, Life: 100, Mana: 30),
+            questFlags: flags, quests: quests, waypoints: [Hub.Id, town.Id], area: Poe2Areas.ById("G1_2"))
+            { EndgameOn = enabled };
+        session.Handle(Convert.FromHexString("009A003533F5D53A64F181"), 0);
+        static byte[] Pin(ushort hash) => Convert.FromHexString($"005B00{hash:X4}0000100200");
+
+        var sent = session.Handle(Pin(Hub.Hash), 1);
+        if (allowed)
+        {
+            Assert.Equal([InstanceProtocolPoe2.ChangeArea(Hub.Hash)], sent);
+            Assert.Equal(Hub.Hash, session.LeavingTo);
+            Assert.True(session.LeavingAtWaypoint);
+        }
+        else
+        {
+            Assert.Empty(sent);
+            Assert.Null(session.LeavingTo);
+            Assert.False(session.LeavingAtWaypoint);
+            Assert.Equal([InstanceProtocolPoe2.ChangeArea(town.Hash)], session.Handle(Pin(town.Hash), 2));
+            Assert.Equal(town.Hash, session.LeavingTo);
+        }
+        Assert.True(session.QuestFlags.SetEquals(flags));
+        Assert.True(session.Waypoints.SetEquals([Hub.Id, town.Id]));
+    }
+
     [Fact]
     public void The_layout_is_a_hex_grid_around_the_hub_with_maps_of_its_biomes()
     {
@@ -490,12 +581,13 @@ public class EndgamePoe2Tests : IDisposable
     static InstanceSessionPoe2 Session(Poe2Areas.Area area, IEnumerable<string>? flags = null, bool on = true,
         IEnumerable<SavedItem>? items = null, IReadOnlyList<Poe2Monster>? monsters = null, Poe2Waystones.MapRun? run = null,
         Action<SavedAtlasPoe2>? onAtlas = null, Func<Poe2Endgame.OpenMap, Poe2MapEncounter?>? prepare = null,
-        Action<IReadOnlyList<SavedItem>>? onItems = null, ulong portalInstance = 0)
+        Action<IReadOnlyList<SavedItem>>? onItems = null, ulong portalInstance = 0,
+        IReadOnlyList<AreaTransitionObjectPoe2>? exits = null)
     {
         var player = new PlayerObjectPoe2(GridX: 200, GridY: 200, Life: 58, Mana: 48, ClassRow: 6, Skills: [.. WarriorSkills]);
         var session = new InstanceSessionPoe2(player, walkSpeed: 10, questFlags: flags, quests: Poe2Quests.Empty, area: area,
             itemTypes: new Dictionary<string, Poe2Items.ItemType> { [Waystone.Id] = Waystone }, items: items, monsters: monsters,
-            random: new Random(1), onItems: onItems)
+            random: new Random(1), onItems: onItems, exits: exits)
         {
             EndgameOn = on, EndgameCharacter = "Exile", MapRun = run, OnAtlas = onAtlas, PrepareMap = prepare,
             TownPortalOn = portalInstance != 0, PortalCharacter = "Exile", PortalInstance = portalInstance,

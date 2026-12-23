@@ -15,6 +15,15 @@ public sealed partial class InstanceSessionPoe2
     public bool RequireMiller { get; init; }
     private bool CampLocked => RequireMiller && _area?.Id == "G1_1" && !_questFlags.Contains("MillerDefeated");
 
+    private bool HubLocked(ushort destination)
+    {
+        if (Poe2Endgame.IsHub(destination))
+            return !EndgameOn || !Poe2Endgame.Unlocked(_questFlags);
+
+        // The quest catalogue can still list a saved hub waypoint when that destination is no longer served.
+        return _quests.WaypointOf(destination)?.Id == (Poe2Endgame.Rules?.Hub ?? "G_Endgame_Town");
+    }
+
     private readonly HashSet<string> _questFlags = [];
     private readonly HashSet<string> _waypoints = [];
     private Poe2Quests _quests = Poe2Quests.Empty;
@@ -192,7 +201,7 @@ public sealed partial class InstanceSessionPoe2
     // Ctrl (PoE1's instance chooser) travels too.
     private IReadOnlyList<byte[]> Travel(InstanceWaypointsPoe2.Travel travel)
     {
-        if (LeavingTo is not null) return [];
+        if (LeavingTo is not null || HubLocked(travel.AreaHash16)) return [];
         if (_quests.WaypointOf(travel.AreaHash16) is not { } destination || !_waypoints.Contains(destination.Id)
             || destination.Hash == _area?.Hash) return EndgameTravel(travel) ?? TownTravel(travel) ?? [];   // waves 105, 90
         (LeavingTo, LeavingAtWaypoint) = (destination.Hash, true);
